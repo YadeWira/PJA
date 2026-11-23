@@ -16,6 +16,30 @@
 #include <signal.h>
 #include <string.h>
 
+/* On 32-bit ARM, musl's time_t is 64 bits (1.2 on) and its
+   pthread_cond_timedwait and sem_timedwait take that timespec, while
+   cthreads passes FreePascal's, of a 32-bit time_t (as glibc's): those two
+   go through these, which widen it. Without them a timed wait read a time
+   from garbage, returned at once and its caller spun, forever. */
+#if defined(_REDIR_TIME64) && _REDIR_TIME64
+struct ts32 { long tv_sec; long tv_nsec; };
+static int cond_timedwait32(pthread_cond_t *c, pthread_mutex_t *m, const struct ts32 *t) {
+  struct timespec ts;
+  ts.tv_sec = t->tv_sec; ts.tv_nsec = t->tv_nsec;
+  return pthread_cond_timedwait(c, m, &ts);
+}
+static int sem_timedwait32(sem_t *s, const struct ts32 *t) {
+  struct timespec ts;
+  ts.tv_sec = t->tv_sec; ts.tv_nsec = t->tv_nsec;
+  return sem_timedwait(s, &ts);
+}
+#define COND_TIMEDWAIT cond_timedwait32
+#define SEM_TIMEDWAIT sem_timedwait32
+#else
+#define COND_TIMEDWAIT pthread_cond_timedwait
+#define SEM_TIMEDWAIT sem_timedwait
+#endif
+
 #define F(n) { #n, (void *)n }
 static const struct { const char *name; void *fn; } table[] = {
   F(pthread_atfork), F(pthread_attr_destroy), F(pthread_attr_getdetachstate),
@@ -25,7 +49,7 @@ static const struct { const char *name; void *fn; } table[] = {
   F(pthread_attr_setschedparam), F(pthread_attr_setschedpolicy),
   F(pthread_attr_setscope), F(pthread_attr_setstacksize), F(pthread_cancel),
   F(pthread_cond_broadcast), F(pthread_cond_destroy), F(pthread_cond_init),
-  F(pthread_cond_signal), F(pthread_cond_timedwait), F(pthread_cond_wait),
+  F(pthread_cond_signal), { "pthread_cond_timedwait", (void *)COND_TIMEDWAIT }, F(pthread_cond_wait),
   F(pthread_condattr_destroy), F(pthread_condattr_init), F(pthread_condattr_setclock),
   F(pthread_create), F(pthread_detach), F(pthread_equal), F(pthread_exit),
   F(pthread_getschedparam), F(pthread_getspecific), F(pthread_join),
@@ -37,7 +61,7 @@ static const struct { const char *name; void *fn; } table[] = {
   F(pthread_setschedparam), F(pthread_setspecific), F(pthread_sigmask),
   F(pthread_testcancel),
   F(sem_close), F(sem_destroy), F(sem_getvalue), F(sem_init), F(sem_post),
-  F(sem_timedwait), F(sem_trywait), F(sem_unlink), F(sem_wait),
+  { "sem_timedwait", (void *)SEM_TIMEDWAIT }, F(sem_trywait), F(sem_unlink), F(sem_wait),
 };
 
 static int self;

@@ -127,6 +127,41 @@ jobs:
           name: hash-${{ matrix.platform }}
           path: hash.txt
 
+  # 32-bit ARM (armv7): only the static pja command, for Android's Termux on
+  # 32-bit phones and any armv7 Linux (scripts/static-armv7.sh)
+  build-armv7:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      - name: Install the cross tools, qemu-arm and armhf's musl
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          dpkg --add-architecture armhf
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl file fpc gcc libc6-dev \
+            gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf libc6-dev-armhf-cross \
+            qemu-user libc6:armhf musl-dev:armhf
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Build and check
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          export PJA_COMMIT=$(git rev-parse --short=7 HEAD)
+          sh scripts/static-armv7.sh build/armv7
+      - name: Pack
+        run: |
+          V=${TAG#v}; ST=pja-$V-linux-armv7-static
+          mkdir -p dist "$ST"
+          cp build/armv7/static/pja README.md LICENSE NOTICE doc/CLI.md "$ST/"
+          tar --owner=0 --group=0 -czf "dist/$ST.tar.gz" "$ST"
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rel-linux-armv7
+          path: dist/*
+
   # the codec's streams the same bytes on every platform, as CI's last job
   # checks: the tag's own CI run may have been cancelled by a newer push
   determinism:
@@ -147,7 +182,7 @@ jobs:
           echo "the same streams on every platform"
 
   publish:
-    needs: [build, determinism]
+    needs: [build, build-armv7, determinism]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -164,7 +199,7 @@ jobs:
         run: |
           gh release view "$TAG" > /dev/null 2>&1 \
             || gh release create "$TAG" --verify-tag --title "PJA ${TAG#v}" \
-                 --notes "PJA ${TAG#v}. The Linux builds need glibc 2.34 or later (Debian 12, Ubuntu 22.04, RHEL 9 and newer), except linux-arm64-static, which also runs on Android (Termux)."
+                 --notes "PJA ${TAG#v}. The Linux builds need glibc 2.34 or later (Debian 12, Ubuntu 22.04, RHEL 9 and newer), except linux-arm64-static and linux-armv7-static, which also run on Android (Termux)."
           gh release upload "$TAG" dist/* --clobber
           mkdir all
           gh release download "$TAG" --dir all --pattern 'pja-*'

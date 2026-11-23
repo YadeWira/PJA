@@ -80,6 +80,27 @@ jobs:
           name: hash-linux-arm64
           path: hash.txt
 
+  # 32-bit ARM (armv7) as one static musl binary, built on x86-64 and run
+  # under qemu-arm: selftest, every sample back, every .pja x86-64's bytes
+  linux-armv7-static:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      - name: Install the cross tools, qemu-arm and armhf's musl
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          dpkg --add-architecture armhf
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl file fpc gcc libc6-dev \
+            gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf libc6-dev-armhf-cross \
+            qemu-user libc6:armhf musl-dev:armhf
+      - uses: actions/checkout@v4
+      - name: The static build (armv7; musl, for Android too)
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          sh scripts/static-armv7.sh build/armv7
+
   linux-x86:
     runs-on: ubuntu-24.04
     steps:
