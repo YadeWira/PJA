@@ -11,28 +11,19 @@
   functions 7-Zip looks for (GetNumberOfMethods, GetMethodProperty,
   CreateDecoder, CreateEncoder, CreateObject, GetModuleProp) are pja7z.c's,
   exported from here. No exception leaves the library: every export
-  catches them and returns an error code. }
+  catches them and returns an error code. pja_version, pja_compress,
+  pja_decompress and pja_free are pjaembed's, which programs in FreePascal
+  can use without the library. }
 library pja;
 
 {$mode objfpc}{$H+}
 
 uses
   {$ifdef unix}cthreads,{$endif}{$ifdef windows}pjaheap,{$endif}
-  Classes, SysUtils, pjacodec, pjapack, pjaformat, pjablake3, pjacpu, pjav7, pjaj2km, pjaj2kpx, pjamodel;
+  Classes, SysUtils, pjacodec, pjapack, pjaformat, pjablake3, pjacpu, pjav7, pjaj2km, pjaj2kpx, pjamodel, pjaembed;
 
 {$L pjafilter.o}
 {$L pja7z.o}
-
-const
-  PJA_OK = 0;
-  PJA_E_NOT_TAKEN = 1;
-  PJA_E_DATA = 2;
-  PJA_E_MEMORY = 3;
-  PJA_E_ARG = 6;
-  PJA_E_VERSION = 7;
-  { pja_decompress's own cap on an original's size }
-  MAX_ORIGINAL = QWord(1) shl 31;
-  VERSION_TEXT: PChar = 'pja ' + PJA_VERSION;
 
 type
   { pjafilter.c's host_t }
@@ -179,35 +170,6 @@ begin
   end;
 end;
 
-function HostAlloc(size: SizeUInt): Pointer; cdecl;
-begin
-  try
-    Result := GetMem(size);
-  except
-    Result := nil;
-  end;
-end;
-
-procedure HostRelease(p: Pointer); cdecl;
-begin
-  FreeMem(p);
-end;
-
-{ bytes -> a fresh buffer for the caller, nil when there is no memory }
-function Hand(const b: TBytes; out output: PByte; out outSize: SizeUInt): Boolean;
-begin
-  outSize := Length(b);
-  output := HostAlloc(outSize + 1);
-  Result := output <> nil;
-  if Result and (outSize > 0) then Move(b[0], output^, outSize);
-end;
-
-function InBytes(input: PByte; size: SizeUInt): TBytes;
-begin
-  SetLength(Result, size);
-  if size > 0 then Move(input^, Result[0], size);
-end;
-
 { one of the filter's jobs. Encoding: the file as PJA's codec stream,
   not ok when PJA does not take it or would only keep it as bytes.
   Decoding: the file back. }
@@ -277,15 +239,6 @@ begin
       RTLEventSetEvent(pool.finished);
     end;
   ReleaseThreadModels;
-end;
-
-{ a caller's thread count: 1 to 64, as the 7-Zip plugin takes them; the
-  filter keeps 8 jobs a thread, and a count past that would overflow }
-function Threads1to64(threads: LongInt): LongInt;
-begin
-  if threads < 1 then Result := 1
-  else if threads > 64 then Result := 64
-  else Result := threads;
 end;
 
 function OpenPool(threads, encode: LongInt): Pointer; cdecl;
@@ -368,72 +321,6 @@ begin
   RTLEventDestroy(p.finished);
   DoneCriticalSection(p.lock);
   p.Free;
-end;
-
-function pja_version: PChar; cdecl;
-begin
-  Result := VERSION_TEXT;
-end;
-
-{ pja_compress and pja_decompress run the codec on the caller's thread,
-  which keeps its models in threadvars (about 18 MB) that nothing frees when
-  a thread of the host ends: parked before returning (pjamodel), and taken
-  back by the next call on any thread, which then does not allocate them
-  again. out and outSize are pointers, not out parameters, so that a null
-  one is an error and not a crash. }
-function pja_compress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
-                      threads: LongInt): LongInt; cdecl;
-var pja: TBytes; r: TPackResult;
-begin
-  if (output = nil) or (outSize = nil) then Exit(PJA_E_ARG);
-  output^ := nil; outSize^ := 0;
-  if (input = nil) and (size > 0) then Exit(PJA_E_ARG);
-  threads := Threads1to64(threads);
-  try
-    UnparkThreadModels;
-    try
-      r := Pack(InBytes(input, size), pja, threads, False, True, '', True);
-      if not r.Ok or r.codec.asBytes then Exit(PJA_E_NOT_TAKEN);
-      if Hand(pja, output^, outSize^) then Result := PJA_OK else Result := PJA_E_MEMORY;
-    finally
-      ParkThreadModels;
-    end;
-  except
-    Result := PJA_E_MEMORY;
-  end;
-end;
-
-function pja_decompress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
-                        maxSize: SizeUInt; threads: LongInt): LongInt; cdecl;
-var original: TBytes; expected: THash16; r: TPackResult; cap: QWord;
-begin
-  if (output = nil) or (outSize = nil) then Exit(PJA_E_ARG);
-  output^ := nil; outSize^ := 0;
-  if (input = nil) and (size > 0) then Exit(PJA_E_ARG);
-  threads := Threads1to64(threads);
-  cap := MAX_ORIGINAL;
-  if (maxSize > 0) and (maxSize < cap) then cap := maxSize;
-  try
-    UnparkThreadModels;
-    try
-      r := Unpack(InBytes(input, size), cap, original, expected, threads);
-      if r.err = ukTooLarge then Exit(PJA_E_MEMORY);
-      { a newer PJA's .pja, or codec stream inside it }
-      if ((r.err = ukFormat) and (r.fmt.err = peFutureVersion)) or
-         ((r.err = ukCodec) and (r.codec.err = ceFutureVersion)) then Exit(PJA_E_VERSION);
-      if not r.Ok then Exit(PJA_E_DATA);
-      if Hand(original, output^, outSize^) then Result := PJA_OK else Result := PJA_E_MEMORY;
-    finally
-      ParkThreadModels;
-    end;
-  except
-    Result := PJA_E_MEMORY;
-  end;
-end;
-
-procedure pja_free(p: Pointer); cdecl;
-begin
-  FreeMem(p);
 end;
 
 function pja_filter_encode(read: TReadFn; readCtx: Pointer; write: TWriteFn; writeCtx: Pointer;

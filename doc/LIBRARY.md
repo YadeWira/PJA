@@ -192,6 +192,21 @@ would write (a `.pja` of version 5, codec streams of versions 9 to 255,
 `PJAF` 03, `PJAB` 02, records 04 to FE, a file record of a later codec
 stream): `PJA_E_VERSION` every time.
 
+### Inside a FreePascal program: `pjaembed`
+
+A program in FreePascal can take PJA's units instead of the library:
+`pas/pjaembed.pas` holds `pja_version`, `pja_compress`, `pja_decompress`
+and `pja_free`, the same code libpja exports (`pjalib.pas` uses it), with
+the same results. Build with PJA's options: `-O3 -dPJA_FAST`, `-Fupas
+-Fipas`, and `-Fo` naming the objects of `pas/build_c.sh`.
+
+Use `pjaembed`, not only `pjapack`: the codec finds some of its parts at run
+time (the version 7 model, `pjav7`; JPEG 2000's modes, `pjaj2km` and
+`pjaj2kpx`), and `pjaembed` brings them. A program whose uses names
+`pjapack` without them gets a JPEG refused as `Codec(NoRoundTrip)`.
+`pas/tests/embed_test.pas` is the test, and CI checks that it takes the
+same files, with the same bytes out, as libpja's.
+
 ## The 7-Zip plugin
 
 Put the library in the `Codecs` folder next to 7-Zip: `7z.exe` on Windows
