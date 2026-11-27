@@ -177,21 +177,21 @@ procedure RunJob(var j: TJob; encode: Boolean; threads: Integer);
 var b: TBytes; r: TCodecResult;
 begin
   j.output := nil; j.outSize := 0; j.ok := 0; j.newer := 0;
-  SetGivenTables(InBytes(j.given, j.givenSize));
+  SetGivenTables(PjaInBytes(j.given, j.givenSize));
   try
     if encode then begin
-      r := Compress(InBytes(j.input, j.size), b, True, threads, False, True, True);
+      r := Compress(PjaInBytes(j.input, j.size), b, True, threads, False, True, True);
       { the filter's files are JPEGs (pjafilter.c finds them by FF D8 FF):
         never a JPEG 2000 stream, which the filter does not take yet }
       if not r.Ok or r.asBytes or r.j2k then Exit;
     end else begin
-      r := Decompress(InBytes(j.input, j.size), b, SizeInt(j.expected), threads, SizeInt(j.expected));
+      r := Decompress(PjaInBytes(j.input, j.size), b, SizeInt(j.expected), threads, SizeInt(j.expected));
       if not r.Ok then begin
         if r.err = ceFutureVersion then j.newer := 1;
         Exit;
       end;
     end;
-    if Hand(b, j.output, j.outSize) then j.ok := 1;
+    if PjaHand(b, j.output, j.outSize) then j.ok := 1;
   except
     if j.output <> nil then FreeMem(j.output);
     j.output := nil; j.ok := 0;

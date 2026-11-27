@@ -43,8 +43,8 @@ procedure pja_free(p: Pointer); cdecl;
 { the helpers libpja shares with these }
 function HostAlloc(size: SizeUInt): Pointer; cdecl;
 procedure HostRelease(p: Pointer); cdecl;
-function Hand(const b: TBytes; out output: PByte; out outSize: SizeUInt): Boolean;
-function InBytes(input: PByte; size: SizeUInt): TBytes;
+function PjaHand(const b: TBytes; out output: PByte; out outSize: SizeUInt): Boolean;
+function PjaInBytes(input: PByte; size: SizeUInt): TBytes;
 function Threads1to64(threads: LongInt): LongInt;
 
 implementation
@@ -72,7 +72,7 @@ begin
 end;
 
 { bytes -> a fresh buffer for the caller, nil when there is no memory }
-function Hand(const b: TBytes; out output: PByte; out outSize: SizeUInt): Boolean;
+function PjaHand(const b: TBytes; out output: PByte; out outSize: SizeUInt): Boolean;
 begin
   outSize := Length(b);
   output := HostAlloc(outSize + 1);
@@ -80,7 +80,7 @@ begin
   if Result and (outSize > 0) then Move(b[0], output^, outSize);
 end;
 
-function InBytes(input: PByte; size: SizeUInt): TBytes;
+function PjaInBytes(input: PByte; size: SizeUInt): TBytes;
 begin
   SetLength(Result, size);
   if size > 0 then Move(input^, Result[0], size);
@@ -117,9 +117,9 @@ begin
   try
     UnparkThreadModels;
     try
-      r := Pack(InBytes(input, size), pja, threads, False, True, '', True);
+      r := Pack(PjaInBytes(input, size), pja, threads, False, True, '', True);
       if not r.Ok or r.codec.asBytes then Exit(PJA_E_NOT_TAKEN);
-      if Hand(pja, output^, outSize^) then Result := PJA_OK else Result := PJA_E_MEMORY;
+      if PjaHand(pja, output^, outSize^) then Result := PJA_OK else Result := PJA_E_MEMORY;
     finally
       ParkThreadModels;
     end;
@@ -141,13 +141,13 @@ begin
   try
     UnparkThreadModels;
     try
-      r := Unpack(InBytes(input, size), cap, original, expected, threads);
+      r := Unpack(PjaInBytes(input, size), cap, original, expected, threads);
       if r.err = ukTooLarge then Exit(PJA_E_MEMORY);
       { a newer PJA's .pja, or codec stream inside it }
       if ((r.err = ukFormat) and (r.fmt.err = peFutureVersion)) or
          ((r.err = ukCodec) and (r.codec.err = ceFutureVersion)) then Exit(PJA_E_VERSION);
       if not r.Ok then Exit(PJA_E_DATA);
-      if Hand(original, output^, outSize^) then Result := PJA_OK else Result := PJA_E_MEMORY;
+      if PjaHand(original, output^, outSize^) then Result := PJA_OK else Result := PJA_E_MEMORY;
     finally
       ParkThreadModels;
     end;

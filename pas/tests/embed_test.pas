@@ -19,14 +19,14 @@ uses
 
 var
   a, taken, total, failures: Integer;
-  inBytes, outBytes: Int64;
+  bytesIn, outBytes: Int64;
   data: TBytes;
   f: TFileStream;
   p, back: PByte;
   pn, bn: SizeUInt;
   r: LongInt;
 begin
-  taken := 0; total := 0; failures := 0; inBytes := 0; outBytes := 0;
+  taken := 0; total := 0; failures := 0; bytesIn := 0; outBytes := 0;
   for a := 1 to ParamCount do begin
     f := TFileStream.Create(ParamStr(a), fmOpenRead or fmShareDenyWrite);
     try
@@ -39,7 +39,7 @@ begin
     p := nil; pn := 0;
     r := pja_compress(PByte(data), Length(data), @p, @pn, 2);
     if r = PJA_OK then begin
-      Inc(taken); Inc(inBytes, Length(data)); Inc(outBytes, pn);
+      Inc(taken); Inc(bytesIn, Length(data)); Inc(outBytes, pn);
       back := nil; bn := 0;
       r := pja_decompress(p, pn, @back, @bn, 0, 2);
       if (r <> PJA_OK) or (bn <> SizeUInt(Length(data))) or
@@ -55,6 +55,6 @@ begin
     pja_free(p);
   end;
   WriteLn(pja_version);
-  WriteLn(taken, ' of ', total, ' files taken: ', inBytes, ' -> ', outBytes, ' bytes as .pja');
+  WriteLn(taken, ' of ', total, ' files taken: ', bytesIn, ' -> ', outBytes, ' bytes as .pja');
   if failures > 0 then Halt(1);
 end.
