@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'the tag to build, as v0.9.14'
+        description: 'the tag to build, as v0.9.15'
         required: true
 
 permissions:
