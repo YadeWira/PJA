@@ -245,6 +245,15 @@ check "the same with -n: rc 1" test "$(rc "$PJA" a -n -f "$W/dup/a.jpg" "$W/dup/
 cp "$W/in/grayscale.jpg" "$W/dup/q.jpg"; cp "$W/in/grayscale.jpg" "$W/dup/q.pja"
 check "an output that is another input (a JPEG named q.pja): refused" bash -c "
   ! '$PJA' a -f -th 1 '$W/dup/q.jpg' '$W/dup/q.pja' 2> '$W/dup/err2.txt' && grep -q 'q.pja: also an input' '$W/dup/err2.txt'"
+cp "$W/in/grayscale.jpg" "$W/dup/s.jpg"
+check "a -f s.jpg -o s.jpg: the output is the input, refused, s.jpg untouched" bash -c "
+  ! '$PJA' a -f '$W/dup/s.jpg' -o '$W/dup/s.jpg' 2> '$W/dup/err3.txt' && grep -q 's.jpg: is the input itself' '$W/dup/err3.txt' &&
+  cmp -s '$W/in/grayscale.jpg' '$W/dup/s.jpg'"
+"$PJA" a -q "$W/dup/s.jpg" -o "$W/dup/s.pja"; ln -sf s.pja "$W/dup/sl.jpg"
+check "x -f s.pja -o sl.jpg, a link to the input: refused, s.pja untouched" bash -c "
+  cp '$W/dup/s.pja' '$W/dup/s.pja.ref' &&
+  ! '$PJA' x -f '$W/dup/s.pja' -o '$W/dup/sl.jpg' 2> '$W/dup/err4.txt' && grep -q 'is the input itself (a link to it)' '$W/dup/err4.txt' &&
+  cmp -s '$W/dup/s.pja' '$W/dup/s.pja.ref'"
 mkdir -p "$W/many"; for i in $(seq 24); do cp "$W/pja/grayscale.pja" "$W/many/g$i.pja"; done
 check "x -th 8 of 24 files into one folder, 5 times: no job trips on another's temporary" bash -c "
   for n in 1 2 3 4 5; do rm -rf '$W/many/o'; '$PJA' x -q -th 8 '$W'/many/*.pja -o '$W/many/o/' || exit 1; done &&

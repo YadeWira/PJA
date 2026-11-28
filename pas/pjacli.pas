@@ -514,6 +514,19 @@ begin
   Result.Sorted := True;
 end;
 
+{ Whether a and b are one file (Unix: the same device and inode, through
+  links), when both are there; Windows: only the names (PathKey) }
+function SameFileAs(const a, b: string): Boolean;
+{$ifdef UNIX} var sa, sb: Stat; {$endif}
+begin
+  {$ifdef UNIX}
+  Result := (fpStat(a, sa) = 0) and (fpStat(b, sb) = 0) and
+            (sa.st_dev = sb.st_dev) and (sa.st_ino = sb.st_ino);
+  {$else}
+  Result := False;
+  {$endif}
+end;
+
 { Takes path as the output of the current job. Without this, with -f two
   inputs with the same output (a.jpg and a.jpeg, or the same name from two
   folders with --output-dir) both said they were written, and only the last
@@ -534,10 +547,15 @@ begin
     if inKeys.Find(key, i) then begin
       while (i > 0) and (inKeys[i - 1] = key) do Dec(i);
       while (i < inKeys.Count) and (inKeys[i] = key) do begin
-        if PtrInt(inKeys.Objects[i]) <> k then begin Fail(path + ': also an input of this run'); Exit; end;
-        Inc(i);
+        { its own input too: -f replaced the original with its .pja
+          (pja a -f x.jpg -o x.jpg) }
+        if PtrInt(inKeys.Objects[i]) = k then Fail(path + ': is the input itself')
+        else Fail(path + ': also an input of this run');
+        Exit;
       end;
     end;
+    { the same file under another name: a link to the input }
+    if SameFileAs(path, jobs[k].name) then begin Fail(path + ': is the input itself (a link to it)'); Exit; end;
     outKeys.AddObject(key, TObject(PtrInt(k)));
     Result := True;
   finally

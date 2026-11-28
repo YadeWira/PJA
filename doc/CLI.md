@@ -377,6 +377,10 @@ measured against the old spelling.
   does an output that is another input of the run. For `a` it is always the
   later input; for `x`, whose names come from inside the `.pja`, whichever
   finishes second.
+- **An output that is its own input is refused, with or without `-f`**
+  (0.9.15): `pja a -f x.jpg -o x.jpg` replaced the JPEG with its `.pja`.
+  On Unix the same goes for a name that leads to the input through a link
+  (the same device and inode).
 - **On Unix a backslash is part of the name**, not a separator:
   `a\x.jpg` gives `a\x.pja`.
 - **Values with `=` or a space, never glued**: `-th 4` or `--threads=4`. The
