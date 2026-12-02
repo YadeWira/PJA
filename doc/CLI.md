@@ -39,7 +39,7 @@ All warnings and errors go to stderr.
 
 | exit status | when |
 |---|---|
-| 0 | every file went through (`t`: every `.pja` verified; `selftest`: every check passed) |
+| 0 | every file went through (`t`: every `.pja` verified; `selftest`: every check passed; `info`: every file read and described, one that PJA refuses included: that is its answer) |
 | 1 | a file failed: it is not what the command takes, it is damaged, it could not be read or written (each with its line on stderr); the command's own output could not be written (a full disk, `pja: could not write the output: ...`); `selftest`: a check failed |
 | 2 | usage error: an unknown command or option, a value out of range, an option for another command, `--cpu` with a path not here |
 | 3 | a bug in PJA: an exception that is not about the file or the system (a range check, an access violation, an assertion; not a read or a write the system refused, nor memory it did not give). The run ends with `This is a bug in PJA. Please run: pja report FILE and open an issue at https://github.com/YadeWira/PJA/issues` |
@@ -63,7 +63,9 @@ and `--json`; `-o`, `-f`, `-n` and `--keep-corrupt` are refused (exit 2).
 
 ### `pja info FILE... [--estimate]`
 
-Any file: what it is and what PJA does with it. Each format has a provider
+Any file: what it is and what PJA does with it. A file PJA does not take is
+an answer, not a failure (`pja: refuses it: ...`, exit 0); only a file that
+cannot be read gives exit 1. Each format has a provider
 (`pas/pjainfo.pas`; a new format is one more unit):
 
 - **JPEG, MPO, JPEG-LS** (`pas/pjainfojpeg.pas`), from the markers alone:
