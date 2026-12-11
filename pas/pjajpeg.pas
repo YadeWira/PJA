@@ -325,6 +325,7 @@ type
     stopped: Boolean;       { hit a marker or the end }
     nload: Integer;
     sizes: array[0..15] of Byte;
+    padBits: Integer;       { how many padding bits the last Align dropped }
     procedure Fill;
     { False when the data ran out: a marker or the end of the file }
     function Bit(out b: Integer): Boolean; inline;
@@ -419,6 +420,7 @@ begin
   { the bits left of the byte being read are padding; the whole bytes after
     it were read ahead and go back to the input }
   pr := nbits and 7;
+  padBits := pr;
   wb := nbits shr 3;
   if pr > 0 then begin
     m := (1 shl pr) - 1;
@@ -1784,7 +1786,7 @@ begin
   end;
   for u := u0 to total - 1 do begin
     if (s.ri > 0) and (u > 0) and (u mod s.ri = 0) then begin
-      if not Padding then Exit(Fail(jeInconsistentPadding, rd.p));
+      if not Padding then Exit(Fail(jeInconsistentPadding, rd.p, rd.padBits));
       if (rd.p + 1 >= Length(data)) or (data[rd.p] <> $FF) or (data[rd.p + 1] <> $D0 + (rst and 7)) then
         Exit(Fail(jeBadRst, rd.p));
       Inc(rd.p, 2); Inc(rst);
@@ -1800,7 +1802,7 @@ begin
       if e <> jeNone then Exit(Fail(e, rd.p));
     end;
   end;
-  if not Padding then Exit(Fail(jeInconsistentPadding, rd.p));
+  if not Padding then Exit(Fail(jeInconsistentPadding, rd.p, rd.padBits));
   if s.padbit < 0 then s.padbit := 1;
   TakeBe(st.beLow, st.beHigh);
   { what follows must be a marker, or the end. An RST here is one too many:
@@ -2194,7 +2196,7 @@ begin
   rst := 0; y0 := 0;
   for my := 0 to mcusY - 1 do begin
     if (rows > 0) and (my > 0) and (my mod rows = 0) then begin
-      if not Padding then Exit(Fail(jeInconsistentPadding, rd.p));
+      if not Padding then Exit(Fail(jeInconsistentPadding, rd.p, rd.padBits));
       if (rd.p + 1 >= Length(data)) or (data[rd.p] <> $FF) or (data[rd.p + 1] <> $D0 + (rst and 7)) then
         Exit(Fail(jeBadRst, rd.p));
       Inc(rd.p, 2); Inc(rst);
@@ -2225,7 +2227,7 @@ begin
           end;
       end;
   end;
-  if not Padding then Exit(Fail(jeInconsistentPadding, rd.p));
+  if not Padding then Exit(Fail(jeInconsistentPadding, rd.p, rd.padBits));
   if s.padbit < 0 then s.padbit := 1;
   if rd.p < Length(data) then
     if (data[rd.p] <> $FF) or (rd.p + 1 >= Length(data)) or (data[rd.p + 1] = 0) then

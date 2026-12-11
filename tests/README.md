@@ -135,3 +135,11 @@ downloaded:
 Both encoders write the cleanup pass alone; HT refinement passes (SigProp
 and MagRef, Kakadu's) are tested on the corpus (`doc/CODEC.md`, stage F),
 whose files are not in the repository.
+
+## `damaged/`
+
+Files the suites do not flip: each is there for one check in `pas/tests/cli.sh`.
+
+| file | made with |
+|---|---|
+| `uneven_restarts.jpg` | `convert -seed 71 -size 800x600 plasma:fractal` → `cjpeg -quality 75 -progressive -restart 3b`, then damaged as `random.Random(21)` picks: 1, 2 or 4 bytes past offset 600 replaced, and the file cut at a random length from a third of it. Its last scan stops short with restart intervals of uneven lengths: PJA 0.9.15 spent 4096 decodes of it (20 s) looking for a repair it could not make |

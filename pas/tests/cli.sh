@@ -14,6 +14,7 @@ check() {   # check <description> <command...>: the command has to succeed
 }
 rc() { "$@" > /dev/null 2>&1; echo $?; }
 
+DAM=$(dirname "$(realpath "$1")")/damaged   # next to the first samples' folder: files no suite flips
 rm -rf "$W"; mkdir -p "$W/in" "$W/out"
 for d in "$@"; do cp "$d"/* "$W/in/"; done
 n=$(ls "$W/in" | wc -l)
@@ -56,6 +57,9 @@ check "the extension comes back as written (photo.JPEG, scan.Jls)" bash -c "
 check "an extension the format does not keep: by the content" bash -c "
   cp '$W/in/grayscale.jpg' '$W/odd.x.y z' && '$PJA' a -q -f '$W/odd.x.y z' -o '$W/odd.pja' &&
   '$PJA' x -q '$W/odd.pja' -o '$W/oddx/' && cmp -s '$W/in/grayscale.jpg' '$W/oddx/odd.jpg'"
+check "a cut scan with uneven restart intervals: as bytes within seconds, back byte for byte" bash -c "
+  timeout 15 '$PJA' a -f -th 1 '$DAM/uneven_restarts.jpg' -o '$W/uneven.pja' | grep -q 'as bytes: Truncated' &&
+  '$PJA' x -q -f '$W/uneven.pja' -o '$W/uneven.jpg' && cmp -s '$W/uneven.jpg' '$DAM/uneven_restarts.jpg'"
 check "a JPEG PJA cannot take (cut short): as bytes, says why, back byte for byte" bash -c "
   head -c 9000 '$W/in/color_plasma.jpg' > '$W/cut.jpg' && '$PJA' a -f '$W/cut.jpg' -o '$W/cut.pja' | grep -q 'as bytes: Truncated' &&
   '$PJA' x -q -f '$W/cut.pja' -o '$W/cutx/' && cmp -s '$W/cut.jpg' '$W/cutx/cut.jpg'"

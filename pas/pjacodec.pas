@@ -1085,8 +1085,13 @@ const
   MAX_EDITS = 4096;
   { RepairJpeg's tries: one repair each, then the file parsed again }
   MAX_REPAIRS = 64;
-  { and a cut scan's: each RST its filler needs is one more }
-  MAX_FILL_TRIES = 4096;
+  { and a cut scan's: each RST its filler needs is one more, but intervals
+    copied many at a time and the padding set at once keep a real cut file
+    under about 110 (71 camera and test JPEGs cut at 40, 70 and 95%); a
+    damaged one with uneven intervals would go on to the limit, each try a
+    decode of the whole file: so few tries, and a cap on the bytes decoded }
+  MAX_FILL_TRIES = 512;
+  MAX_FILL_BYTES = Int64(1) shl 30;
   MAX_QUIRK_SCANS = 256;
 
 type
@@ -1371,6 +1376,7 @@ type
 function RepairJpeg(const data: TBytes; out fixed: TBytes; out edits: TEdits): Boolean;
 var j: TJpeg; r: TJpegResult; t, t2: Integer; p, q, k, start, count, after, trimmed, rst1, rst2, at: SizeInt;
     b: Byte; e: TEdit; tmp, rebuilt, filler, interval, before: TBytes; copying: Boolean;
+    cap, copied: SizeInt; work: Int64;
 
   { how many RSTs the scan around d[q] has before q: from its SOS (inside
     entropy-coded data FF is followed by 00 or an RST only); -1 if none }
@@ -1397,13 +1403,17 @@ var j: TJpeg; r: TJpegResult; t, t2: Integer; p, q, k, start, count, after, trim
 
   { the filler about to be given up after intervals were copied into it:
     their lengths can vary (a byte or so: not every interval is the same
-    bits), so the filler as it was before the first copy, and one decode an
-    interval from there, as without copying; False if there was no copy }
+    bits, and a scan's last interval is often shorter), so the filler as it
+    was before the last copy, and from there copies of half as many
+    intervals at most, down to one decode an interval (without copying);
+    False if there was no copy to undo }
   function Uncopy: Boolean;
   begin
     Result := copying and (before <> nil);
     if not Result then Exit;
-    filler := before; before := nil; copying := False;
+    filler := before; before := nil;
+    cap := copied div 2;
+    if cap < 1 then copying := False;
     trimmed := -1; rst1 := -1; rst2 := -1;
   end;
 
@@ -1484,9 +1494,12 @@ begin
             filler after the third gets them all at once instead of one
             decode for each padding bit and each RST }
           rst1 := -1; rst2 := -1;
-          copying := True; before := nil;
+          copying := True; before := nil; cap := High(SizeInt); copied := 0;
+          work := 0;
           for t2 := 1 to MAX_FILL_TRIES do begin
             tmp := WithFiller(filler);
+            Inc(work, Length(tmp));
+            if work > MAX_FILL_BYTES then Exit;
             r := Decompose(tmp, j);
             if r.Ok then Break;
             q := r.pos - p;
@@ -1504,6 +1517,14 @@ begin
               more of them set to 1 until they agree (the filler's bits are
               anyone's) }
             if (r.err = jeInconsistentPadding) and (q >= 1) and (q <= Length(filler)) and
+               (r.value >= 1) and (r.value <= 7) and
+               (filler[q - 1] and ((1 shl r.value) - 1) <> (1 shl r.value) - 1) then begin
+              { the parser says how many padding bits: all of them at once }
+              filler[q - 1] := filler[q - 1] or ((1 shl r.value) - 1);
+              trimmed := -1;
+              Continue;
+            end;
+            if (r.err = jeInconsistentPadding) and (q >= 1) and (q <= Length(filler)) and
                (filler[q - 1] and $7F <> $7F) then begin
               b := filler[q - 1];
               filler[q - 1] := b or ((b and $7F) shl 1 or 1) and $7F;
@@ -1520,12 +1541,13 @@ begin
               Insert(TBytes.Create($FF, $D0 + (count and 7)), filler, q);
               trimmed := -1;
               if copying and (rst1 >= 0) and (q - rst2 = rst2 - rst1) and (q - rst2 > 2) then begin
-                if before = nil then before := Copy(filler);
+                before := Copy(filler);
                 k := q - rst2;
                 interval := Copy(filler, rst2 + 2, k - 2);
                 at := q + 2;
-                while at + k <= Length(filler) do begin
-                  Inc(count);
+                copied := 0;
+                while (at + k <= Length(filler)) and (copied < cap) do begin
+                  Inc(count); Inc(copied);
                   Move(interval[0], filler[at], k - 2);
                   filler[at + k - 2] := $FF; filler[at + k - 1] := $D0 + (count and 7);
                   Inc(at, k);
