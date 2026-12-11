@@ -1376,7 +1376,8 @@ type
 function RepairJpeg(const data: TBytes; out fixed: TBytes; out edits: TEdits): Boolean;
 var j: TJpeg; r: TJpegResult; t, t2: Integer; p, q, k, start, count, after, trimmed, rst1, rst2, at: SizeInt;
     b: Byte; e: TEdit; tmp, rebuilt, filler, interval, before: TBytes; copying: Boolean;
-    cap, copied: SizeInt; work: Int64;
+    cap, copied: SizeInt; work: Int64; ck: TFillCheck; rstFirst, rstBase: SizeInt;
+    {$ifdef PJA_FILLVERIFY} j2: TJpeg; r2: TJpegResult; o1, o2: TBytes; {$endif}
 
   { how many RSTs the scan around d[q] has before q: from its SOS (inside
     entropy-coded data FF is followed by 00 or an RST only); -1 if none }
@@ -1389,6 +1390,19 @@ var j: TJpeg; r: TJpegResult; t, t2: Integer; p, q, k, start, count, after, trim
     first := i + 1 + (SizeInt(d[i + 1]) shl 8 or d[i + 2]);
     Result := 0;
     for i := first to q - 2 do
+      if (d[i] = $FF) and (d[i + 1] >= $D0) and (d[i + 1] <= $D7) then Inc(Result);
+  end;
+
+  { RstsBefore(tmp, q) for a q in the filler or past it: the scan's RSTs
+    before p counted once (rstBase, from rstFirst on), the filler's each
+    time. The filler has no FF DA (its bytes are zeros, padding bits and
+    RSTs), so the scan is the one before p }
+  function RstsInTry(const d: TBytes; q: SizeInt): SizeInt;
+  var i: SizeInt;
+  begin
+    if rstBase < 0 then Exit(RstsBefore(d, q));
+    Result := rstBase;
+    for i := Max(rstFirst, p - 1) to q - 2 do
       if (d[i] = $FF) and (d[i + 1] >= $D0) and (d[i + 1] <= $D7) then Inc(Result);
   end;
 
@@ -1496,11 +1510,36 @@ begin
           rst1 := -1; rst2 := -1;
           copying := True; before := nil; cap := High(SizeInt); copied := 0;
           work := 0;
+          { the file up to p decoded once, each try from there }
+          PrepareFill(fixed, p, ck);
+          { the scan's RSTs before p (RstsInTry): its SOS as RstsBefore
+            finds it, with its data starting before p }
+          rstBase := -1; rstFirst := 0;
+          k := p - 1;
+          while (k > 0) and not ((fixed[k - 1] = $FF) and (fixed[k] = $DA)) do Dec(k);
+          if (k > 0) and (k + 2 < p) then begin
+            rstFirst := k + 1 + (SizeInt(fixed[k + 1]) shl 8 or fixed[k + 2]);
+            if rstFirst <= p - 1 then rstBase := RstsBefore(fixed, p);
+          end;
           for t2 := 1 to MAX_FILL_TRIES do begin
             tmp := WithFiller(filler);
             Inc(work, Length(tmp));
             if work > MAX_FILL_BYTES then Exit;
-            r := Decompose(tmp, j);
+            r := DecomposeFill(tmp, ck, j);
+            {$ifdef PJA_FILLVERIFY}
+            r2 := Decompose(tmp, j2);
+            if (r2.err <> r.err) or
+               ((r.err in [jeBadRst, jeInconsistentPadding, jeDataAfterScan]) and
+                ((r2.pos <> r.pos) or (r2.value <> r.value))) then begin
+              WriteLn(StdErr, 'FILLVERIFY: ', r.Text, ' <> ', r2.Text, ' ready ', ck.ready); Halt(99);
+            end;
+            if r.Ok then begin
+              if not Recompose(j, o1).Ok or not Recompose(j2, o2).Ok or (Length(o1) <> Length(o2)) or
+                 ((Length(o1) > 0) and not CompareMem(@o1[0], @o2[0], Length(o1))) then begin
+                WriteLn(StdErr, 'FILLVERIFY: rebuilds differ'); Halt(99);
+              end;
+            end;
+            {$endif}
             if r.Ok then Break;
             q := r.pos - p;
             if (r.err = jeDataAfterScan) and (q >= 0) and (q <= Length(filler)) then begin
@@ -1533,7 +1572,7 @@ begin
               Continue;
             end;
             if (r.err = jeBadRst) and (q >= 0) and (q < Length(filler)) then begin
-              count := RstsBefore(tmp, r.pos);
+              count := RstsInTry(tmp, r.pos);
               if count < 0 then begin
                 if Uncopy then Continue;
                 Exit;

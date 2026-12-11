@@ -221,6 +221,10 @@ type
     pos, nbits, stopped: SizeInt;
     { TProgState's decoder part; beLow and beHigh also when read }
     eobrun, runBe, runLen, prevEnded, prevBe, prevLen, beLow, beHigh: SizeInt;
+    { in: stopAt > 0, stop at the start of the first unit whose reader has
+      loaded bytes past stopAt - 16, before touching it; resume <> 0, start
+      at unit u from the state above }
+    stopAt, resume: SizeInt;
     { scratch for the C side }
     fastAc: array[0..3, 0..511] of LongInt;
   end;
@@ -234,8 +238,47 @@ var
   HuffEncodeScan: THuffEncodeScanFn = nil;
   HuffDecodeScan: THuffDecodeScanFn = nil;
 
+type
+  PHuffDecScan = ^THuffDecScan;
+  { RepairJpeg's filler tries: a file whose bytes before limit never
+    change between tries, decoded once up to there (every scan before the
+    one limit falls in, and that one up to the start of a unit read from
+    bytes before limit only) and taken up from there each try. Opaque }
+  TFillCheck = record
+    limit, sosAt, ns, last: SizeInt;
+    j: TJpeg;
+    hs: array[0..1, 0..3] of Boolean;
+    ht: array[0..1, 0..3] of THuff;
+    ri: Integer;
+    acL, acU, acK: array[0..3] of Integer;
+    rawD: TBytes;
+    rawN: SizeInt;
+    s: TScan;
+    { the scan's decoder where it stopped, and from which block (in each of
+      the scan's components) the coefficients were not touched yet }
+    st: THuffDecScan;
+    tailFrom: array[0..3] of SizeInt;
+    tail: array[0..3] of array of SmallInt;
+    { the units a try's decoding may have written, up to (not with) this
+      one: what the next try puts back }
+    reach: SizeInt;
+    { made; a later scan decoded too (its coefficients are ck's) }
+    ready, dirty: Boolean;
+  end;
+
 { Parses and decodes. On error, j is half filled and useless. }
 function Decompose(const data: TBytes; out j: TJpeg): TJpegResult;
+{ A TFillCheck for data and limit: False if there is none to make (the
+  limit not in a sequential or progressive Huffman scan, or not one
+  DecomposeFill would take up exactly as Decompose decodes it) }
+function PrepareFill(const data: TBytes; limit: SizeInt; out ck: TFillCheck): Boolean;
+{ Decompose's answer and j for data, whose bytes before ck.limit are those
+  PrepareFill had. The position the same where it is exact, after the
+  reader gave back what it read ahead (BadRst, InconsistentPadding,
+  DataAfterScan); elsewhere it is how far the reader had loaded, which
+  depends on where it started. j shares ck's coefficients: it is good until
+  the next call }
+function DecomposeFill(const data: TBytes; var ck: TFillCheck; out j: TJpeg): TJpegResult;
 { The other way in: `raw` is TJpeg.raw as Decompose left it (the file without
   its entropy-coded data). Parses the headers again -- frame, tables, scans
   and their cuts -- and leaves the coefficients allocated at zero, for the
@@ -1704,7 +1747,7 @@ end;
   some block would fall outside its component, or if the scan is not one
   it reads to the end (then DecodeScan reads it, from its start) }
 function DecodeScanC(const data: TBytes; first: SizeInt; var j: TJpeg; const s: TScan;
-                     out hs: THuffDecScan): Integer;
+                     out hs: THuffDecScan; stopAt: SizeInt = 0; from: PHuffDecScan = nil): Integer;
 { 0: read to the end; 1: hs says where to go on; 2: not taken }
 var i: Integer; bws, hh, vv, preds: array[0..3] of SizeInt; coefs: array[0..3] of PSmallInt;
 begin
@@ -1724,11 +1767,22 @@ begin
   hs.ri := s.ri; hs.precision := j.precision;
   hs.progressive := Ord(j.progressive);
   hs.ss := s.ss; hs.se := s.se; hs.ah := s.ah; hs.al := s.al; hs.maxEob := s.maxEob;
+  hs.stopAt := stopAt;
+  if from <> nil then begin
+    { where an answer 1 stopped (DecomposeFill) }
+    hs.u := from^.u; hs.ux := from^.ux; hs.uy := from^.uy; hs.rst := from^.rst; hs.padbit := from^.padbit;
+    for i := 0 to 3 do hs.pred[i] := from^.pred[i];
+    hs.acc := from^.acc; hs.pos := from^.pos; hs.nbits := from^.nbits; hs.stopped := from^.stopped;
+    hs.eobrun := from^.eobrun; hs.runBe := from^.runBe; hs.runLen := from^.runLen;
+    hs.prevEnded := from^.prevEnded; hs.prevBe := from^.prevBe; hs.prevLen := from^.prevLen;
+    hs.beLow := from^.beLow; hs.beHigh := from^.beHigh;
+    hs.resume := 1;
+  end;
   Result := HuffDecodeScan(hs);
 end;
 
 function DecodeScan(const data: TBytes; first: SizeInt; var j: TJpeg; var s: TScan;
-                    out last: SizeInt): TJpegResult;
+                    out last: SizeInt; from: PHuffDecScan = nil; reach: PSizeInt = nil): TJpegResult;
 var rd: TBitReader; total, u, u0, w, ux, uy: SizeInt; un: TUnit; n, i, pb, rst: Integer;
     pred: array[0..3] of Integer; e: TJpegError; st: TProgState; hs: THuffDecScan;
 
@@ -1764,7 +1818,10 @@ begin
   total := UnitCount(j, s);
   w := UnitsPerRow(j, s); ux := 0; uy := 0;
   rst := 0; u0 := 0;
-  case DecodeScanC(data, first, j, s, hs) of
+  { from the start of no unit past the last one, any unit read may be
+    written: the whole scan, unless the Pascal loop below says less }
+  if reach <> nil then reach^ := total;
+  case DecodeScanC(data, first, j, s, hs, 0, from) of
     0: begin
          s.padbit := hs.padbit;
          TakeBe(hs.beLow, hs.beHigh);
@@ -1783,8 +1840,13 @@ begin
          st.eobrun := hs.eobrun; st.runBe := hs.runBe; st.runLen := hs.runLen; st.prevEnded := hs.prevEnded <> 0;
          st.prevBe := hs.prevBe; st.prevLen := hs.prevLen; st.beLow := hs.beLow; st.beHigh := hs.beHigh;
        end;
+    else
+      { taken up where the C side stopped, which it did not: DecomposeFill
+        decodes the whole file instead }
+      if from <> nil then Exit(Fail(jeUnsupported, -1));
   end;
   for u := u0 to total - 1 do begin
+    if reach <> nil then reach^ := u + 1;
     if (s.ri > 0) and (u > 0) and (u mod s.ri = 0) then begin
       if not Padding then Exit(Fail(jeInconsistentPadding, rd.p, rd.padBits));
       if (rd.p + 1 >= Length(data)) or (data[rd.p] <> $FF) or (data[rd.p + 1] <> $D0 + (rst and 7)) then
@@ -2322,15 +2384,158 @@ begin
 end;
 
 type PJpegRef = ^TJpeg;
+  PFillCheck = ^TFillCheck;
 
+{ ckMode 1: data's scan whose SOS is at ck^.sosAt recorded into ck (the
+  answer is then an error at -2); 2: data decoded from ck, its scan taken
+  up where ck stopped }
 function ParseWith(const data: TBytes; decode: Boolean; out j: TJpeg; ref: PJpegRef; const refData: TBytes;
-                   out refFailed: Boolean): TJpegResult;
+                   out refFailed: Boolean; ck: PFillCheck = nil; ckMode: Integer = 0): TJpegResult;
 var p, first, last, copied, seglen, ns: SizeInt; m: Byte; hs: THuffState; ri, i: Integer;
-    haveFrame: Boolean; e: TJpegError; s, s2: TScan; rawOut: TBitWriter; ac: TArithCond; r2: TJpegResult;
-    copied2: SizeInt; rough: QWord; keep: array of array of Word;
+    haveFrame, skip: Boolean; e: TJpegError; s, s2: TScan; rawOut: TBitWriter; ac: TArithCond; r2: TJpegResult;
+    copied2: SizeInt; rough: QWord; keep: array of array of Word; sr: TJpegResult;
 
   procedure CopyUpTo(upto: SizeInt);
   begin rawOut.CopyFrom(data, copied, upto); copied := upto; end;
+
+  { the scan s, its data at last, decoded (from: taken up there) and
+    added; False with sr the error }
+  function TakeScan(from: PHuffDecScan): Boolean;
+  var i: Integer;
+  begin
+    Result := False;
+    if decode and (ref <> nil) then begin
+      { the scan of ref, bytes and all: what decoding would give }
+      if not SameScanAs(data, last, j, s, ns, ref^, refData) then begin
+        refFailed := True;
+        sr := Fail(jeUnsupported, last);
+        Exit;
+      end;
+      s := ref^.scans[ns];
+      copied := s.dataEnd;
+    end else if decode then begin
+      if (ckMode = 2) and (from = nil) then ck^.dirty := True;
+      if j.lossless then sr := DecodeScanLossless(data, last, j, s, copied)
+      else if j.arithmetic then sr := DecodeScanArith(data, last, j, s, copied)
+      else if from <> nil then sr := DecodeScan(data, last, j, s, copied, from, @ck^.reach)
+      else sr := DecodeScan(data, last, j, s, copied);
+      { an encoder that wrote a DRI and no RST: a sequential
+        Huffman or lossless scan read again as if without
+        restarts, from cleared coefficients (the first try wrote
+        some). Progressive and arithmetic scans are not tried.
+        Taken up from ck: PrepareFill saw that this fails }
+      if not sr.Ok and (s.ri > 0) and not j.progressive and not j.arithmetic and (from = nil) then begin
+        for i := 0 to s.ncomp - 1 do
+          with j.comp[s.comp[i]] do begin
+            if Length(coef) > 0 then FillChar(coef[0], Length(coef) * SizeOf(SmallInt), 0);
+            if Length(samples) > 0 then FillChar(samples[0], Length(samples) * SizeOf(Word), 0);
+          end;
+        s2 := s; s2.ri := 0;
+        if j.lossless then r2 := DecodeScanLossless(data, last, j, s2, copied)
+        else r2 := DecodeScan(data, last, j, s2, copied);
+        if r2.Ok then begin s := s2; s.ignoreRi := True; sr := r2; end;
+      end;
+      if not sr.Ok then Exit;
+      { a wrapPred encoder's scan: the same bits read the other
+        way, kept if the image is smoother. Either comes back
+        to the same bytes; only the model sees the difference }
+      if MayWrapPred(j, s) then begin
+        rough := Roughness(j, s);
+        SetLength(keep, s.ncomp);
+        for i := 0 to s.ncomp - 1 do keep[i] := Copy(j.comp[s.comp[i]].samples);
+        s2 := s; s2.wrapPred := True;
+        r2 := DecodeScanLossless(data, last, j, s2, copied2);
+        if r2.Ok and (copied2 = copied) and (Roughness(j, s2) < rough div 4) then s := s2
+        else
+          for i := 0 to s.ncomp - 1 do j.comp[s.comp[i]].samples := keep[i];
+      end;
+      s.dataStart := last; s.dataEnd := copied;
+    end;
+    if ns = Length(j.scans) then SetLength(j.scans, Max(8, 2 * ns));
+    j.scans[ns] := s; Inc(ns);
+    p := copied;
+    Result := True;
+  end;
+
+  { ckMode 1: what decoding has made so far, and the scan up to a unit
+    read from bytes before ck^.limit only, into ck }
+  procedure RecordCk;
+  var hd: THuffDecScan; k, wb: Integer; jj: TJpeg; pre: TBytes; c2: SizeInt; ci: Integer;
+  begin
+    ck^.ready := False;
+    if not decode or j.lossless or j.arithmetic or (last >= ck^.limit - 16) or
+       not Assigned(HuffDecodeScan) then Exit;
+    { the retry without restarts (TakeScan) fails, before limit, whatever
+      follows }
+    if (s.ri > 0) and not j.progressive then begin
+      jj := j; jj.comp := Copy(j.comp);
+      for k := 0 to s.ncomp - 1 do begin
+        ci := s.comp[k];
+        if (ci < 0) or (ci > High(jj.comp)) then Exit;
+        jj.comp[ci].coef := nil; SetLength(jj.comp[ci].coef, Length(j.comp[ci].coef));
+      end;
+      pre := Copy(data, 0, ck^.limit);
+      s2 := s; s2.ri := 0;
+      r2 := DecodeScan(pre, last, jj, s2, c2);
+      if r2.Ok or (r2.pos < 0) or (r2.pos >= ck^.limit - 16) then Exit;
+      jj := Default(TJpeg); pre := nil;
+    end;
+    { the scan up to a unit whose bits are all before limit - 16; stopped
+      there and nowhere else (no unit written halfway) }
+    if DecodeScanC(data, last, j, s, hd, ck^.limit) <> 1 then Exit;
+    if (hd.pos + 16 <= ck^.limit) or (hd.u <= 0) or (hd.u >= hd.total) or
+       (hd.nbits < 0) or (hd.nbits > 64) then Exit;
+    { the reader without the whole bytes it loaded ahead (it may have
+      reached the end of data and stopped there, where a try's data goes
+      on): only the bits of the byte it is in, the next byte to load the
+      first not read, as each try's reader would take it up }
+    wb := hd.nbits shr 3;
+    for k := 0 to wb - 1 do
+      if (hd.acc shr (8 * k)) and $FF = $FF then Dec(hd.pos, 2) else Dec(hd.pos);
+    if wb >= 8 then hd.acc := 0 else hd.acc := hd.acc shr (8 * wb);
+    hd.nbits := hd.nbits and 7;
+    hd.acc := hd.acc and ((QWord(1) shl hd.nbits) - 1);
+    hd.stopped := 0;
+    if (hd.pos <= last) or (hd.pos > ck^.limit) then Exit;
+    for k := 0 to s.ncomp - 1 do begin
+      ci := s.comp[k];
+      ck^.tailFrom[k] := hd.uy * hd.slot[k].v * hd.slot[k].bw * 64;
+      if (ck^.tailFrom[k] < 0) or (ck^.tailFrom[k] > Length(j.comp[ci].coef)) then Exit;
+      ck^.tail[k] := Copy(j.comp[ci].coef, ck^.tailFrom[k], Length(j.comp[ci].coef) - ck^.tailFrom[k]);
+    end;
+    ck^.st := hd; ck^.reach := hd.u;
+    ck^.j := j; ck^.j.comp := Copy(j.comp); ck^.j.scans := Copy(j.scans, 0, ns);
+    ck^.ns := ns;
+    ck^.hs := hs.present; ck^.ht := hs.t; ck^.ri := ri;
+    for k := 0 to 3 do begin ck^.acL[k] := ac.L[k]; ck^.acU[k] := ac.U[k]; ck^.acK[k] := ac.K[k]; end;
+    ck^.rawD := Copy(rawOut.d, 0, rawOut.n); ck^.rawN := rawOut.n;
+    ck^.s := s; ck^.last := last;
+    ck^.dirty := False;
+    ck^.ready := True;
+  end;
+
+  { ckMode 2: ck as Record left it, the coefficients past where its scan
+    stopped as they were then }
+  procedure RestoreCk;
+  var k: Integer; n, len: SizeInt;
+  begin
+    j := ck^.j; j.comp := Copy(ck^.j.comp); j.scans := Copy(ck^.j.scans, 0, ck^.ns);
+    ns := ck^.ns;
+    hs.present := ck^.hs; hs.t := ck^.ht; ri := ck^.ri;
+    for k := 0 to 3 do begin ac.L[k] := ck^.acL[k]; ac.U[k] := ck^.acU[k]; ac.K[k] := ck^.acK[k]; end;
+    rawOut.d := Copy(ck^.rawD); rawOut.n := ck^.rawN;
+    s := ck^.s; last := ck^.last; copied := last; p := last;
+    haveFrame := True;
+    { the rows of units the last try may have written (whole rows of
+      blocks: a unit's blocks are on its rows) }
+    n := ((ck^.reach + ck^.st.unitsX - 1) div ck^.st.unitsX - ck^.st.uy);
+    for k := 0 to s.ncomp - 1 do begin
+      len := Min(Length(ck^.tail[k]), n * ck^.st.slot[k].v * ck^.st.slot[k].bw * 64);
+      if len > 0 then
+        Move(ck^.tail[k][0], j.comp[s.comp[k]].coef[ck^.tailFrom[k]], len * SizeOf(SmallInt));
+    end;
+    ck^.reach := ck^.st.u;
+  end;
 
 begin
   refFailed := False;
@@ -2343,6 +2548,13 @@ begin
   { j.scans grows by doubling (a scan is ~18 KB: one at a time is
     quadratic), ns of it used; cut to ns however this ends }
   try
+  skip := False;
+  if ckMode = 2 then begin
+    RestoreCk;
+    if not TakeScan(@ck^.st) then Exit(sr);
+    if p >= Length(data) then begin j.eoi := Length(data); skip := True; end;
+  end;
+  if not skip then
   while True do begin
     if p >= Length(data) then Exit(Fail(jeTruncated, p));
     if data[p] <> $FF then Exit(Fail(jeUnexpectedMarker, p, data[p]));
@@ -2400,52 +2612,11 @@ begin
                Exit(Fail(jeUnsupported, first, m));
              CopyUpTo(last);
              s.cut := rawOut.n;
-             if decode and (ref <> nil) then begin
-               { the scan of ref, bytes and all: what decoding would give }
-               if not SameScanAs(data, last, j, s, ns, ref^, refData) then begin
-                 refFailed := True;
-                 Exit(Fail(jeUnsupported, last));
-               end;
-               s := ref^.scans[ns];
-               copied := s.dataEnd;
-             end else if decode then begin
-               if j.lossless then Result := DecodeScanLossless(data, last, j, s, copied)
-               else if j.arithmetic then Result := DecodeScanArith(data, last, j, s, copied)
-               else Result := DecodeScan(data, last, j, s, copied);
-               { an encoder that wrote a DRI and no RST: a sequential
-                 Huffman or lossless scan read again as if without
-                 restarts, from cleared coefficients (the first try wrote
-                 some). Progressive and arithmetic scans are not tried }
-               if not Result.Ok and (s.ri > 0) and not j.progressive and not j.arithmetic then begin
-                 for i := 0 to s.ncomp - 1 do
-                   with j.comp[s.comp[i]] do begin
-                     if Length(coef) > 0 then FillChar(coef[0], Length(coef) * SizeOf(SmallInt), 0);
-                     if Length(samples) > 0 then FillChar(samples[0], Length(samples) * SizeOf(Word), 0);
-                   end;
-                 s2 := s; s2.ri := 0;
-                 if j.lossless then r2 := DecodeScanLossless(data, last, j, s2, copied)
-                 else r2 := DecodeScan(data, last, j, s2, copied);
-                 if r2.Ok then begin s := s2; s.ignoreRi := True; Result := r2; end;
-               end;
-               if not Result.Ok then Exit;
-               { a wrapPred encoder's scan: the same bits read the other
-                 way, kept if the image is smoother. Either comes back
-                 to the same bytes; only the model sees the difference }
-               if MayWrapPred(j, s) then begin
-                 rough := Roughness(j, s);
-                 SetLength(keep, s.ncomp);
-                 for i := 0 to s.ncomp - 1 do keep[i] := Copy(j.comp[s.comp[i]].samples);
-                 s2 := s; s2.wrapPred := True;
-                 r2 := DecodeScanLossless(data, last, j, s2, copied2);
-                 if r2.Ok and (copied2 = copied) and (Roughness(j, s2) < rough div 4) then s := s2
-                 else
-                   for i := 0 to s.ncomp - 1 do j.comp[s.comp[i]].samples := keep[i];
-               end;
-               s.dataStart := last; s.dataEnd := copied;
+             if (ckMode = 1) and (p - 1 = ck^.sosAt) then begin
+               RecordCk;
+               Exit(Fail(jeUnsupported, -2));
              end;
-             if ns = Length(j.scans) then SetLength(j.scans, Max(8, 2 * ns));
-             j.scans[ns] := s; Inc(ns);
-             p := copied;
+             if not TakeScan(nil) then Exit(sr);
              if p >= Length(data) then begin j.eoi := Length(data); Break; end;  { no EOI }
              Continue;
            end;
@@ -2470,6 +2641,38 @@ end;
 function Decompose(const data: TBytes; out j: TJpeg): TJpegResult;
 begin
   Result := Parse(data, True, j);
+end;
+
+function PrepareFill(const data: TBytes; limit: SizeInt; out ck: TFillCheck): Boolean;
+var i: SizeInt; j: TJpeg; refFailed: Boolean;
+begin
+  ck := Default(TFillCheck);
+  Result := False;
+  if (limit < 4) or (limit > Length(data)) then Exit;
+  { the SOS before limit: in entropy-coded data FF is followed by 00 or an
+    RST only (one in a segment, a thumbnail's, is not one Parse reaches) }
+  i := limit - 1;
+  while (i > 0) and not ((data[i - 1] = $FF) and (data[i] = $DA)) do Dec(i);
+  if i = 0 then Exit;
+  ck.limit := limit; ck.sosAt := i;
+  ParseWith(data, True, j, nil, nil, refFailed, @ck, 1);
+  Result := ck.ready;
+end;
+
+function DecomposeFill(const data: TBytes; var ck: TFillCheck; out j: TJpeg): TJpegResult;
+var refFailed: Boolean;
+begin
+  if ck.ready and (Length(data) >= ck.limit) then begin
+    Result := ParseWith(data, True, j, nil, nil, refFailed, @ck, 2);
+    { a later scan wrote into ck's coefficients, or the C side did not take
+      the scan up: from now on the whole file each time }
+    if ck.dirty or ((Result.err = jeUnsupported) and (Result.pos = -1)) then begin
+      ck := Default(TFillCheck);
+      Result := Decompose(data, j);
+    end;
+    Exit;
+  end;
+  Result := Decompose(data, j);
 end;
 
 function ParseHeaders(const raw: TBytes; out j: TJpeg): TJpegResult;

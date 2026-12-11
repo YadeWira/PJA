@@ -351,6 +351,10 @@ typedef struct {
   intptr_t pos, nbits, stopped;
   /* pjajpeg.TProgState's decoder part; beLow and beHigh also when read */
   intptr_t eobrun, runBe, runLen, prevEnded, prevBe, prevLen, beLow, beHigh;
+  /* in: stopAt > 0, stop (answer 1) at the start of the first unit whose
+     reader has loaded bytes past stopAt - 16, before touching it; resume,
+     start at unit u from the state above (as an answer 1 left it) */
+  intptr_t stopAt, resume;
   hdtab_t fast[4];                               /* scratch, in the caller's record (see hencscan_t) */
 } hdecscan_t;
 
@@ -626,10 +630,21 @@ intptr_t pjasys_huffdec(hdecscan_t *S) {
   r.d = S->d; r.len = S->len; r.pos = S->first; r.acc = 0; r.nbits = 0; r.stopped = 0;
   st.eobrun = st.runBe = st.runLen = st.prevEnded = st.prevBe = st.prevLen = st.beLow = 0;
   st.beHigh = 2147483647;
-  for (u = 0; u < S->total; u++) {
+  u = 0;
+  if (S->resume) {
+    if (S->u < 0 || S->u > S->total || S->pos < 0 || S->pos > S->len || S->nbits < 0 || S->nbits > 64)
+      return 2;
+    u = S->u; ux = S->ux; uy = S->uy; rst = S->rst; padbit = S->padbit;
+    for (i = 0; i < 4; i++) pred[i] = S->pred[i];
+    r.acc = S->acc; r.pos = S->pos; r.nbits = (int)S->nbits; r.stopped = (int)S->stopped;
+    st.eobrun = S->eobrun; st.runBe = S->runBe; st.runLen = S->runLen; st.prevEnded = S->prevEnded;
+    st.prevBe = S->prevBe; st.prevLen = S->prevLen; st.beLow = S->beLow; st.beHigh = S->beHigh;
+  }
+  for (; u < S->total; u++) {
     /* where pjajpeg goes on if this unit is not read to the end */
     r0 = r; st0 = st; padbit0 = padbit; rst0 = rst;
     for (i = 0; i < 4; i++) pred0[i] = pred[i];
+    if (S->stopAt > 0 && r.pos + 16 > S->stopAt) goto stop;
     if (S->ri > 0 && u > 0 && u % S->ri == 0) {
       pb = hr_align(&r);
       if (pb == 2) goto stop;
