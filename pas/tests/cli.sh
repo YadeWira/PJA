@@ -693,6 +693,11 @@ check "the default path is among those --cpu takes" bash -c "
 check "--cpu avx2 (a space) before the command: rc 2, naming --cpu=avx2" bash -c "
   '$PJA' --cpu avx2 selftest 2>&1 | grep -q 'write --cpu=avx2' && [ \$('$PJA' --cpu avx2 selftest > /dev/null 2>&1; echo \$?) -eq 2 ]"
 check "  and after it" bash -c "'$PJA' selftest --cpu plain 2>&1 | grep -q 'write --cpu=plain'"
+check "--threads 4 (a space): rc 2, naming --threads=4" bash -c "
+  '$PJA' a --threads 4 x.jpg 2>&1 | grep -q 'write --threads=4' && [ \$('$PJA' a --threads 4 x.jpg > /dev/null 2>&1; echo \$?) -eq 2 ]"
+check "  --max-output 1G names --max-output=1G" bash -c "'$PJA' a --max-output 1G x.jpg 2>&1 | grep -q 'write --max-output=1G'"
+check "  --output-dir out names --output-dir=out" bash -c "'$PJA' x --output-dir out y.pja 2>&1 | grep -q 'write --output-dir=out'"
+check "  --threads last, with no value: rc 2" test "$(rc "$PJA" a x.jpg --threads)" -eq 2
 check "report --with-file without a file: rc 2" test "$(rc "$PJA" report --with-file)" -eq 2
 # a .pja that declares 65536 times its payload (about 4 GB) of version 5
 python3 -I -c "

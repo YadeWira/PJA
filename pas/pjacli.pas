@@ -310,6 +310,13 @@ begin
   else UsageError('--cpu needs a path: --cpu=plain, --cpu=sse41 or --cpu=avx2');
 end;
 
+{ "--threads 4" and the like: these values go after an equals sign }
+procedure EqSpaced(const name: string; next: Integer);
+begin
+  if next <= ArgCount then UsageError('"' + name + ' ' + args[next] + '": write ' + name + '=' + args[next])
+  else UsageError(name + ' needs a value: ' + name + '=...');
+end;
+
 procedure ParseArgs;
 var i: Integer; a, v: string; n: Integer; onlyFiles: Boolean;
 
@@ -364,6 +371,7 @@ begin
     if onlyFiles or (a = '') or (a[1] <> '-') or (a = '-') then inputs.Add(a)
     else if a = '--' then onlyFiles := True
     else if a = '--cpu' then CpuSpaced(i + 1)
+    else if (a = '--threads') or (a = '--max-output') or (a = '--output-dir') then EqSpaced(a, i + 1)
     else if (a = '-h') or (a = '--help') then Usage(0)
     else if a = '-o' then outArg := NextValue
     else if Copy(a, 1, 13) = '--output-dir=' then outDir := Copy(a, 14, MaxInt)
