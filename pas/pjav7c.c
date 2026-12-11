@@ -425,14 +425,28 @@ int pjav7_component_e(aenc_t *e, v7m_t *m, int16_t *coef, intptr_t bw, intptr_t 
 static inline uint32_t rawhash2(uint32_t c2, uint32_t c1) {
   return ((c2 << 8 | c1) * 2654435761u) >> (32 - 22 + 8);   /* pjamodel's Hash2, O2_BITS = 22 */
 }
-static inline __attribute__((always_inline)) void raw_loop(int enc, void *coder, abit_t *o0, abit_t *o1,
-                                                           abit_t *o2, uint8_t *raw, intptr_t len) {
+/* The loop's state between the pieces of a raw stream decoded a piece at a
+   time (pjav7_raw_d_part): the mixer's weights and the two bytes before */
+typedef struct { int32_t w[8][4]; uint32_t c1, c2; } rawstate_t;
+static void raw_state_init(rawstate_t *rs) {
+  for (int s = 0; s < 8; s++) for (int i = 0; i < 4; i++) rs->w[s][i] = 65536 / 4;
+  rs->c1 = rs->c2 = 0;
+}
+/* bytes [from, to) of raw (len in all), from the state rs; whole (rs nil):
+   from a fresh state, and the counters walked back at the end */
+static inline __attribute__((always_inline)) void raw_loop_part(int enc, void *coder, abit_t *o0, abit_t *o1,
+                                                                abit_t *o2, uint8_t *raw, intptr_t from,
+                                                                intptr_t to, intptr_t len, rawstate_t *rs) {
   const int16_t *st = T.st; const uint16_t *sq = T.sq;
   const int32_t s3 = st[32768 >> 4];
   int32_t w[8][4];
-  for (int s = 0; s < 8; s++) for (int i = 0; i < 4; i++) w[s][i] = 65536 / 4;
   uint32_t c1 = 0, c2 = 0;
-  for (intptr_t i = 0; i < len; i++) {
+  if (rs) {
+    for (int s = 0; s < 8; s++) for (int i = 0; i < 4; i++) w[s][i] = rs->w[s][i];
+    c1 = rs->c1; c2 = rs->c2;
+  } else
+    for (int s = 0; s < 8; s++) for (int i = 0; i < 4; i++) w[s][i] = 65536 / 4;
+  for (intptr_t i = from; i < to; i++) {
     uint32_t h = rawhash2(c2, c1), node = 1, byte = enc ? raw[i] : 0;
     abit_t *q1 = o1 + (c1 << 8), *q2 = o2 + (h << 8);
     /* The cache lines of the order-1 and order-2 counters, 16 to a line,
@@ -474,6 +488,11 @@ static inline __attribute__((always_inline)) void raw_loop(int enc, void *coder,
     if (!enc) raw[i] = (uint8_t)(node - 256);
     c2 = c1; c1 = node - 256;
   }
+  if (rs) {
+    for (int s = 0; s < 8; s++) for (int i = 0; i < 4; i++) rs->w[s][i] = w[s][i];
+    rs->c1 = c1; rs->c2 = c2;
+    return;
+  }
   /* the counters back as new (pjamodel.RawReset's walk). From
      RAW_RESET_WHOLE bytes on the caller refills the tables whole instead,
      which is cheaper than this walk's random stores into the 16 MB order-2
@@ -494,8 +513,13 @@ static inline __attribute__((always_inline)) void raw_loop(int enc, void *coder,
 }
 /* compiled again for SSE4.1 where pjamodel's cpuid allows (the four
    weights' products in pmulld, the same 32-bit arithmetic) */
+#define raw_loop(enc, coder, o0, o1, o2, raw, len) raw_loop_part(enc, coder, o0, o1, o2, raw, 0, len, len, 0)
 static void raw_d(adec_t *dc, abit_t *o0, abit_t *o1, abit_t *o2, uint8_t *raw, intptr_t len) {
   raw_loop(0, dc, o0, o1, o2, raw, len);
+}
+static void raw_dp(adec_t *dc, abit_t *o0, abit_t *o1, abit_t *o2, uint8_t *raw, intptr_t from, intptr_t to,
+                   intptr_t len, rawstate_t *rs) {
+  raw_loop_part(0, dc, o0, o1, o2, raw, from, to, len, rs);
 }
 static void raw_e(aenc_t *e, abit_t *o0, abit_t *o1, abit_t *o2, uint8_t *raw, intptr_t len) {
   raw_loop(1, e, o0, o1, o2, raw, len);
@@ -504,6 +528,11 @@ static void raw_e(aenc_t *e, abit_t *o0, abit_t *o1, abit_t *o2, uint8_t *raw, i
 __attribute__((target("sse4.1")))
 static void raw_d_sse41(adec_t *dc, abit_t *o0, abit_t *o1, abit_t *o2, uint8_t *raw, intptr_t len) {
   raw_loop(0, dc, o0, o1, o2, raw, len);
+}
+__attribute__((target("sse4.1")))
+static void raw_dp_sse41(adec_t *dc, abit_t *o0, abit_t *o1, abit_t *o2, uint8_t *raw, intptr_t from,
+                         intptr_t to, intptr_t len, rawstate_t *rs) {
+  raw_loop_part(0, dc, o0, o1, o2, raw, from, to, len, rs);
 }
 __attribute__((target("sse4.1")))
 static void raw_e_sse41(aenc_t *e, abit_t *o0, abit_t *o1, abit_t *o2, uint8_t *raw, intptr_t len) {
@@ -517,6 +546,19 @@ void pjav7_raw_d(adec_t *dc, abit_t *o0, abit_t *o1, abit_t *o2, uint8_t *raw, i
   if (T.sse41) { raw_d_sse41(dc, o0, o1, o2, raw, len); return; }
 #endif
   raw_d(dc, o0, o1, o2, raw, len);
+}
+/* The same decoding a piece at a time: bytes [from, to) of the len, the
+   state in rs (pjav7_raw_state_init before the first piece). The counters
+   are not walked back: the caller does that once all are decoded
+   (pjamodel.RawReset). The pieces together give pjav7_raw_d's bytes. */
+void pjav7_raw_state_init(rawstate_t *rs) { raw_state_init(rs); }
+intptr_t pjav7_raw_state_size(void) { return (intptr_t)sizeof(rawstate_t); }
+void pjav7_raw_d_part(adec_t *dc, abit_t *o0, abit_t *o1, abit_t *o2, uint8_t *raw, intptr_t from, intptr_t to,
+                      intptr_t len, rawstate_t *rs) {
+#ifdef V7_SSE41
+  if (T.sse41) { raw_dp_sse41(dc, o0, o1, o2, raw, from, to, len, rs); return; }
+#endif
+  raw_dp(dc, o0, o1, o2, raw, from, to, len, rs);
 }
 void pjav7_raw_e(aenc_t *e, abit_t *o0, abit_t *o1, abit_t *o2, uint8_t *raw, intptr_t len) {
 #ifdef V7_SSE41

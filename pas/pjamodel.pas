@@ -165,10 +165,39 @@ type
     as for V7Code. }
   TRawCode = procedure(encoding: Boolean; coder: Pointer; o0, o1, o2: PAdaptiveBit; raw: PByte; len: SizeInt);
 
+  { The same loop decoding a piece at a time (pjav7c.c's
+    pjav7_raw_d_part): bytes [from, upto) of len, its state between pieces
+    in state (TRawState) }
+  TRawState = record
+    w: array[0..7, 0..3] of LongInt;
+    c1, c2: Cardinal;
+  end;
+  TRawPart = procedure(coder: Pointer; o0, o1, o2: PAdaptiveBit; raw: PByte; from, upto, len: SizeInt;
+                       var state: TRawState);
+  { CodeRaw's bytes decoded a piece at a time, so that what follows the
+    image's headers in them can be decoded while the bands are (pjacodec):
+    the same bytes, the same coder state and tables after RawPieceEnd }
+  TRawPieces = record
+    raw: TBytes;
+    len, decoded: SizeInt;
+    state: TRawState;
+  end;
+
 var
   { set by pjav7's initialization, unless PJA_NOASM=1: then, and in the
     zpaq-std plugin, the Pascal loop (the suite compares the two) }
   RawCode: TRawCode = nil;
+  RawPart: TRawPart = nil;
+
+{ Whether CodeRaw can be decoded a piece at a time on this thread: the C
+  loop is there and no tables are given (SetGivenTables) }
+function RawPieceable: Boolean;
+{ CodeRaw's start, decoding: its length (False past maxLen, as CodeRaw) }
+function RawPieceStart(var cd: TCoder; maxLen: SizeInt; out rp: TRawPieces): Boolean;
+{ its bytes up to upto (at most rp.len) }
+procedure RawPieceMore(var cd: TCoder; var rp: TRawPieces; upto: SizeInt);
+{ the rest of them, and the tables put back as CodeRaw leaves them }
+procedure RawPieceEnd(var cd: TCoder; var rp: TRawPieces);
 
 procedure V7FillTables(out t: TV7Tables);
 { The SIMD copies the models take (UseSse41, UseAvx2 below), for the
@@ -703,6 +732,46 @@ begin
     Move(given[0], raw[2], g);
     if Length(rest) > 2 then Move(rest[2], raw[2 + g], Length(rest) - 2);
   end;
+end;
+
+function RawPieceable: Boolean;
+begin
+  Result := (RawPart <> nil) and (RawCode <> nil) and (Length(GivenTables) = 0)
+            {$ifdef PJA_COSTS}and not CollectCosts{$endif};
+end;
+
+function RawPieceStart(var cd: TCoder; maxLen: SizeInt; out rp: TRawPieces): Boolean;
+var len: Int64; s, i: Integer;
+begin
+  rp := Default(TRawPieces);
+  { CodeRawBytes's start, decoding }
+  len := cd.Direct(0, 32);
+  if (len < 0) or (len > maxLen) then Exit(False);
+  SetLength(rp.raw, len);
+  rp.len := len; rp.decoded := 0;
+  if (Length(RawO2) <> 1 shl O2_BITS) or RawDirty then begin
+    NewBits(RawO0, 256); NewBits(RawO1, 256 * 256); NewBits(RawO2, 1 shl O2_BITS);
+  end;
+  RawDirty := True;
+  for s := 0 to 7 do for i := 0 to 3 do rp.state.w[s, i] := 65536 div 4;
+  rp.state.c1 := 0; rp.state.c2 := 0;
+  Result := True;
+end;
+
+procedure RawPieceMore(var cd: TCoder; var rp: TRawPieces; upto: SizeInt);
+begin
+  if upto > rp.len then upto := rp.len;
+  if upto <= rp.decoded then Exit;
+  RawPart(@cd.dec, @RawO0[0], @RawO1[0], @RawO2[0], @rp.raw[0], rp.decoded, upto, rp.len, rp.state);
+  rp.decoded := upto;
+end;
+
+procedure RawPieceEnd(var cd: TCoder; var rp: TRawPieces);
+begin
+  RawPieceMore(cd, rp, rp.len);
+  { the pieces leave the counters as they are: all of them back now }
+  if rp.len > 0 then RawReset(rp.raw, rp.len);
+  RawDirty := False;
 end;
 
 function CodeRawBytes(var cd: TCoder; var raw: TBytes; maxLen: SizeInt): Boolean;

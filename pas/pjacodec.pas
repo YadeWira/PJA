@@ -503,14 +503,11 @@ type
   end;
   TRange = record first, last: Int64; end;
 
-function DecodeHead(const head: TBytes; maxRaw: SizeInt; out h: THead): TCodecResult;
-var cd: TCoder; raw: TBytes;
+{ DecodeHead's part after the raw bytes }
+function DecodeHeadRest(var cd: TCoder; const raw: TBytes; out h: THead): TCodecResult;
 begin
   h := Default(THead);
   Result := CodecFail(ceOk);
-  cd.InitDecoder(head, 0);
-  raw := nil;
-  if not CodeRaw(cd, raw, maxRaw) then Exit(CodecFail(ceTooLarge));
   h.isLs := IsJls(raw);
   if h.isLs then begin
     Result.jpeg := ParseJlsHeaders(raw, h.jl);
@@ -530,6 +527,16 @@ begin
       h.nb := JlsBandCount(h.jl);
     end else h.nb := BandCount(h.j);
   end;
+end;
+
+function DecodeHead(const head: TBytes; maxRaw: SizeInt; out h: THead): TCodecResult;
+var cd: TCoder; raw: TBytes;
+begin
+  h := Default(THead);
+  cd.InitDecoder(head, 0);
+  raw := nil;
+  if not CodeRaw(cd, raw, maxRaw) then Exit(CodecFail(ceTooLarge));
+  Result := DecodeHeadRest(cd, raw, h);
 end;
 
 { Where each of the nb bands lies in the stream, the header stream being
@@ -959,7 +966,41 @@ end;
 
 function DecompressOne(const stream: TBytes; out jpeg: TBytes; maxRaw: SizeInt; threads: Integer;
                        expected: SizeInt; const quirks: TQuirks): TCodecResult;
-var h: THead; jobs: array of TBandJob; r: array of TRange; b: Integer; len: Int64; model: TModelKind;
+const
+  { raw bytes still to decode past the EOI for the bands to start before
+    them (about 0.1 s of the raw model) }
+  EARLY_RAW_LEFT = 256 * 1024;
+var h: THead; jobs: TBandJobs; r: array of TRange; b: Integer; len: Int64; model: TModelKind;
+    cd: TCoder; rp: TRawPieces; early: Boolean; step: SizeInt; head, pre: TBytes; jr: TJpegResult;
+    th: TBandsThread; sj: TJpeg; eoi: SizeInt;
+
+  { where the EOI ends in d's first n bytes, walking its markers and
+    segments as pjajpeg.Parse does (raw bytes: no entropy-coded data); -1
+    if they end before it, -2 if the walk cannot go on }
+  function RawEoi(const d: TBytes; n: SizeInt): SizeInt;
+  var p: SizeInt; m: Byte;
+  begin
+    Result := -2;
+    if (n < 4) or (d[0] <> $FF) or (d[1] <> $D8) then begin
+      if n < 4 then Result := -1;
+      Exit;
+    end;
+    p := 2;
+    while True do begin
+      if p >= n then Exit(-1);
+      if d[p] <> $FF then Exit(-2);
+      while (p < n) and (d[p] = $FF) do Inc(p);
+      if p >= n then Exit(-1);
+      m := d[p]; Inc(p);
+      if m = $D9 then Exit(p);
+      if (m = 0) or (m = $D8) or (m = $01) then Exit(-2);
+      if (m >= $D0) and (m <= $D7) then Continue;
+      if p + 2 > n then Exit(-1);
+      if (SizeInt(d[p]) shl 8 or d[p + 1]) < 2 then Exit(-2);
+      Inc(p, SizeInt(d[p]) shl 8 or d[p + 1]);
+    end;
+  end;
+
 begin
   jpeg := nil;
   Result := CodecFail(ceOk);
@@ -977,8 +1018,49 @@ begin
   end;
   len := GetU32(stream, 2);
   if STREAM_HEADER + len > Length(stream) then Exit(CodecFail(ceBadStream));
-  Result := DecodeHead(Copy(stream, STREAM_HEADER, len), maxRaw, h);
-  if not Result.Ok then Exit;
+  head := Copy(stream, STREAM_HEADER, len);
+  { the raw bytes a piece at a time, until the image's headers and its EOI
+    are in: the bands then start while the rest of them (an MPO's second
+    image, a camera's trailer) is decoded here, and the padding bits after
+    them. ParseHeaders stops at the EOI, so what follows it changes nothing
+    it makes but j.raw, put whole once all is decoded }
+  early := False;
+  if (threads >= 2) and RawPieceable then begin
+    h := Default(THead);
+    cd.InitDecoder(head, 0);
+    if not RawPieceStart(cd, maxRaw, rp) then Exit(CodecFail(ceTooLarge));
+    step := 16384;
+    while rp.decoded < rp.len do begin
+      RawPieceMore(cd, rp, rp.decoded + step);
+      step := 2 * step;
+      { the segments walked as Parse does, to the EOI: not there yet, go on;
+        there, parsed once, if enough follows it to be worth a thread
+        (else all of it here first, the bands then on all the threads) }
+      eoi := RawEoi(rp.raw, rp.decoded);
+      if eoi = -1 then Continue;
+      if (eoi >= 0) and (rp.len - eoi >= EARLY_RAW_LEFT) then begin
+        pre := Copy(rp.raw, 0, rp.decoded);
+        if not IsJls(pre) then begin
+          jr := ParseHeaders(pre, h.j);
+          early := jr.Ok and (h.j.eoi = eoi) and not h.j.lossless;
+        end;
+      end;
+      Break;
+    end;
+    pre := nil;
+    if early then begin
+      Result.jpeg := jr;
+      h.isLs := False;
+      h.nb := BandCount(h.j);
+    end else begin
+      RawPieceEnd(cd, rp);
+      Result := DecodeHeadRest(cd, rp.raw, h);
+      if not Result.Ok then Exit;
+    end;
+  end else begin
+    Result := DecodeHead(head, maxRaw, h);
+    if not Result.Ok then Exit;
+  end;
   { the fast model and version 7's are for a JPEG's coefficients only, the
     blended predictors for samples only (not the JPEG-LS symbols) }
   if (h.isLs or h.j.lossless) and not (model in [mkFull, mkBlend]) then Exit(CodecFail(ceBadStream));
@@ -1014,7 +1096,32 @@ begin
     jobs[b].band := b; jobs[b].encoding := False; jobs[b].input := stream;
     jobs[b].first := r[b].first; jobs[b].last := r[b].last;
   end;
-  RunBands(jobs, threads);
+  if early then begin
+    { the bands on the other threads, the raw bytes' rest here; the
+      padding bits into a copy of the scans, which the bands read }
+    th := nil;
+    try
+      th := TBandsThread.Create(True);
+    except
+      th := nil;
+    end;
+    try
+      if th <> nil then begin
+        th.jobs := @jobs; th.threads := Max(1, threads - 1); th.FreeOnTerminate := False;
+        th.Start;
+      end;
+      RawPieceEnd(cd, rp);
+      sj := Default(TJpeg);
+      sj.scans := Copy(h.j.scans);
+      CodeScanBits(cd, sj);
+    finally
+      if th <> nil then begin th.Join; th.Free; end;
+    end;
+    if th = nil then RunBands(jobs, threads);
+    for b := 0 to High(sj.scans) do h.j.scans[b].padbit := sj.scans[b].padbit;
+    h.j.raw := rp.raw;
+  end else
+    RunBands(jobs, threads);
   for b := 0 to h.nb - 1 do
     if not jobs[b].ok then Exit(CodecFail(ceBadStream));
   if h.isLs then Result.jpeg := RecomposeJls(h.jl, jpeg) else Result.jpeg := Recompose(h.j, jpeg, expected);
