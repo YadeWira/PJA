@@ -6,6 +6,7 @@ pja x [options] FILE...     extract:   photo.pja -> photo.jpg (the original's ex
 pja list FILE...            what each .pja holds: original size, stored size, hash
 pja t FILE...               test each .pja: extract and verify in memory, write nothing
 pja info FILE...            the structure of each file, and what PJA does with it
+pja preview FILE...         the camera's own preview out of each .pja, without decoding the photo
 pja report [FILE]           a bug report (no pixels, no metadata) and a link to open an issue
 pja bench FILE...           how fast this machine runs a, a --no-verify and x on them
 pja selftest                the samples inside the binary, on every SIMD path here
@@ -18,7 +19,7 @@ pja --version, pja -V       the build, the compilers, the system and the SIMD pa
 | `--output-dir=DIR` | output directory, and nothing else |
 | `-f`, `--force` | replace an existing output, only with something that verified |
 | `-th N`, `--threads=N` | threads; by default the processors, up to 8. They go to files first, several at once, the largest first, and a file also takes for its bands (a photo is usually one band; a JPEG 2000 codestream's slices) as many of the free ones as its share of the bytes not yet started is of N, so that the last files take what the others left. Each file's lines still come out in the order of the inputs |
-| `--max-output=SIZE` | `x`: refuse a declared original above SIZE (`256M` by default, `K`/`M`/`G`, `0` = no limit) |
+| `--max-output=SIZE` | `x`, `preview`: refuse a declared original above SIZE (`256M` by default, `K`/`M`/`G`, `0` = no limit) |
 | `--keep-corrupt` | `x`: an output that does not verify (its hash, or the size the `.pja` declares for it) stays as `NAME.corrupt` (`pja.corrupt` beside it if that name would be too long) |
 | `--no-verify` | `a`: do not decompress the stream to check it before writing. About twice as fast; a codec bug would then only show when extracting, where the hash catches it. The JPEG's own round trip still runs, so does the check of a repaired JPEG, and the `.pja` is the same byte for byte |
 | `--fast` | `a`: accepted for older scripts, and changes nothing: since 0.1.0 the model `a` uses (stream version 7) is as fast as the fast model was and as small as the full one (`CODEC.md`). `x` reads every version |
@@ -47,6 +48,44 @@ All warnings and errors go to stderr.
 
 A run time error the run time library does not turn into an exception (none
 is known) would end with its own number, which is 200 or more.
+
+## Previews
+
+### `pja preview FILE...`
+
+The camera's own preview out of each `.pja`, as `NAME.preview.jpg` (`-o`
+and `--output-dir` as for `x`), without decoding the photo:
+
+```
+$ pja preview DSC03136.pja
+DSC03136.pja -> DSC03136.preview.jpg  camera preview (MPF), 1616x1080, 210.7 KB
+```
+
+Most cameras put JPEGs of their own inside each photo: a thumbnail of
+about 160x120 in the EXIF segment, and many a larger one, often the size
+of a screen, after the image, listed in an MPF segment. `preview` gives the
+largest of those: an MPF large thumbnail (VGA or full HD, CIPA DC-007's
+types) if there is one, else the EXIF thumbnail. Other images an MPF
+lists (the second view of a stereo MPO, an Ultra HDR gain map) are not
+previews. A photo without any is a failure (`no preview inside: its
+camera wrote none`, exit 1), so that a script sees which ones had none.
+
+Only the raw bytes' model is decoded (the headers, which say where the
+previews are), and the stream of the one JPEG inside, when stream version
+6 took it out as a part. On four camera photos of 6 to 18 MB, one thread:
+0.20 to 0.53 s, against 2.6 to 8.2 s for `x` (the time goes to the
+headers' metadata, 1.5 MB in the slowest, and to the large preview's own
+decoding). A `.pja` stored as it is needs nothing decoded; one whose
+stream went as bytes or repaired (a damaged JPEG) is decoded whole, and
+verified against its hash, since only then are its offsets the
+original's (the line says `the whole file decoded for it`).
+
+The preview has no hash of its own in the `.pja`: what comes out is
+checked to be a JPEG, nothing more. `pja t` checks the whole file.
+
+Takes `-o`, `--output-dir`, `-f`, `-n`, `-q`, `-th`, `--max-output` and
+`--no-sync`; `--keep-corrupt` is refused (exit 2). JPEG-LS and JPEG 2000
+files have no camera previews (exit 1).
 
 ## Checking and reporting
 

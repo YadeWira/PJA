@@ -26,7 +26,7 @@ uses
   SysUtils, Classes, pjablake3, pjaformat, pjacodec, pjajpeg, pjajls, pjapack, pjafs, pjacpu, pjav7, pjaj2km, pjaj2kpx, pjamodel, pjaj2k, pjathread,
   { the commands for reporting and checking (doc/CLI.md); each format's
     info provider registers itself }
-  pjastage, pjainfo, pjainfojpeg, pjainfoj2k, pjainfopja, pjasysinfo, pjareport, pjabench, pjaselftest,
+  pjastage, pjainfo, pjainfojpeg, pjainfoj2k, pjainfopja, pjapreview, pjasysinfo, pjareport, pjabench, pjaselftest,
   pjaconsole;
 
 const
@@ -35,7 +35,7 @@ const
   MAX_INPUT = QWord(1) shl 31;
 
 type
-  TCommand = (cmNone, cmCompress, cmExtract, cmList, cmTest, cmInfo, cmReport, cmBench, cmSelftest);
+  TCommand = (cmNone, cmCompress, cmExtract, cmList, cmTest, cmInfo, cmReport, cmBench, cmSelftest, cmPreview);
 
 var
   command: TCommand;
@@ -219,6 +219,9 @@ begin
   Writeln('       pja x [options] FILE...     extract from .pja');
   Writeln('       pja list FILE...            show what each .pja holds');
   Writeln('       pja t FILE...               test each .pja: extract and verify, write nothing');
+  Writeln('       pja preview [options] FILE...');
+  Writeln('                                   the camera''s own preview out of each .pja, as');
+  Writeln('                                   NAME.preview.jpg, without decoding the photo');
   Writeln('       pja info FILE... [--estimate]');
   Writeln('                                   the structure of each file, and what PJA does with it');
   Writeln('                                   (--estimate: JPEG 2000 coded for its real sizes)');
@@ -234,7 +237,8 @@ begin
   Writeln('  -f, --force          replace an existing output (only with something that verified)');
   Writeln('  -th N, --threads=N   threads (default: the processors, up to 8): several');
   Writeln('                       files at once, and spare ones to a large file''s bands');
-  Writeln('  --max-output=SIZE    x: refuse a declared original above SIZE (256M; 0 = no limit)');
+  Writeln('  --max-output=SIZE    x, preview: refuse a declared original above SIZE (256M;');
+  Writeln('                       0 = no limit)');
   Writeln('  --keep-corrupt       x: keep output that does not verify as NAME.corrupt');
   Writeln('  --fast               a: accepted for older scripts; it changes nothing, the');
   Writeln('                       default model is as fast since 0.1.0 (x needs no switch)');
@@ -360,10 +364,11 @@ begin
   else if a = 'list' then command := cmList
   else if a = 't' then command := cmTest
   else if a = 'info' then command := cmInfo
+  else if a = 'preview' then command := cmPreview
   else if a = 'report' then command := cmReport
   else if a = 'bench' then command := cmBench
   else if a = 'selftest' then command := cmSelftest
-  else UsageError('unknown command "' + a + '": a, x, list, t, info, report, bench or selftest');
+  else UsageError('unknown command "' + a + '": a, x, list, t, info, preview, report, bench or selftest');
   onlyFiles := False;
   i := i + 1;
   while i <= ArgCount do begin
@@ -422,6 +427,7 @@ begin
   if jsonOut and not (command in [cmCompress, cmExtract, cmTest, cmInfo, cmList]) then
     UsageError('--json is for a, x, t, info and list');
   if withFile and (command <> cmReport) then UsageError('--with-file is for report');
+  if keepCorrupt and (command = cmPreview) then UsageError('--keep-corrupt is for x');
   if estimate and (command <> cmInfo) then UsageError('--estimate is for info (report estimates by itself)');
   if withFile and (inputs.Count = 0) then UsageError('--with-file copies the FILE of the report: give one');
   if runsGiven and (command <> cmBench) then UsageError('-r is for bench');
@@ -896,6 +902,25 @@ begin
   StatsOf(d);
 end;
 
+{ preview: the camera's own preview, as NAME.preview.jpg (pjapreview) }
+procedure PreviewOne(const f: string);
+var d, jpg: TBytes; r: TPreview; path, note: string;
+begin
+  if not ReadWhole(f, d) then Exit;
+  if not IsPja(d) then begin Fail(f + ': not a .pja'); Exit; end;
+  StageEnter(stDecode);
+  r := FindPreview(d, maxOutput, CurJob^.threads, jpg);
+  StageEnter(stNone);
+  if r.err <> peOk then begin Fail(f + ': ' + r.text); Exit; end;
+  path := OutputPath(f, ChangeFileExt(ExtractFileName(f), '') + '.preview.jpg');
+  if not Save(path, jpg, Blake3_128(jpg)) then Exit;
+  CurJob^.outBytes := Length(jpg);
+  if r.whole then note := ', the whole file decoded for it' else note := '';
+  if not quiet then
+    Say(f + ' -> ' + path + '  ' + r.text + ', ' + IntToStr(r.width) + 'x' + IntToStr(r.height) + ', ' +
+        Human(Length(jpg)) + note);
+end;
+
 { t: what x does, without writing: the size and the hash checked }
 procedure TestOne(const f: string);
 var d, orig: TBytes; r: TPackResult; h: THash16;
@@ -1010,6 +1035,7 @@ begin
         cmList: ListOne(jobs[k].name);
         cmTest: TestOne(jobs[k].name);
         cmInfo: InfoOne(jobs[k].name);
+        cmPreview: PreviewOne(jobs[k].name);
       end;
     end;
   except

@@ -23,7 +23,7 @@ echo "7-Zip module version follows PJA_VERSION $v"
 
 echo "== build"
 "$PAS/build_c.sh" "$OUT/c"
-for prog in test_blake3 test_format test_corruption test_pjafs zpaql_segments test_zpaqlargs; do
+for prog in test_blake3 test_format test_corruption test_pjafs zpaql_segments test_zpaqlargs test_preview; do
   $FPC -O2 -Fu"$PAS" -Fi"$PAS" -Fu"$PAS/plugin" -Fi"$PAS/plugin" -Fo"$OUT/c" -FU"$OUT" -FE"$OUT" "$PAS/tests/$prog.pas" > "$OUT/fpc.log" 2>&1 \
     || { cat "$OUT/fpc.log"; exit 1; }
 done
@@ -44,6 +44,9 @@ python3 "$PJA/tools/gen_selftest.py" --check "$OUT/pja"
 # pjafs touches the disk: a directory of its own
 rm -rf "$OUT/tmp_pjafs"; mkdir -p "$OUT/tmp_pjafs"; "$OUT/test_pjafs" "$(realpath "$OUT/tmp_pjafs")" | tail -1
 "$PAS/tests/cli.sh" "$OUT/pja" "$OUT/tmp_cli" "$PJA/tests/jpg" "$PJA/tests/jls" "$PJA/tests/j2k" | tail -1
+# pja preview by every road a stream can take (parts, raw bytes, stored, repaired)
+python3 -I "$PAS/tests/mkjpg_preview.py" "$PJA/tests/jpg" "$OUT/preview"
+"$OUT/test_preview" "$OUT/preview" | tail -1
 
 echo "== the zpaq-std plugin's ZPAQL decoders (each also as its z codec's, --lz)"
 python3 "$PJA/tools/zpaql/gen_pjadec.py" --check

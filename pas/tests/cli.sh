@@ -472,6 +472,27 @@ for p in plain sse41 avx2; do
   esac
 done
 
+echo "--- preview"
+# photos with a camera's previews in them (mkjpg_preview.py), NAME.want the one to give
+python3 -I "$(dirname "$(realpath "$0")")/mkjpg_preview.py" "$1" "$W/pv/in" > /dev/null
+check "preview: each .pja gives its camera's largest preview, byte for byte" bash -c "
+  '$PJA' a -q '$W'/pv/in/*.jpg -o '$W/pv/pja/' && n=0 &&
+  for w in '$W'/pv/in/*.want; do b=\$(basename \"\$w\" .jpg.want); n=\$((n + 1))
+    '$PJA' preview -q '$W/pv/pja/'\$b.pja -o '$W/pv/out/' && cmp -s \"\$w\" '$W/pv/out/'\$b.preview.jpg || exit 1; done &&
+  [ \$n -ge 4 ]"
+check "preview without one (a gain map, a stereo view): rc 1, the reason, nothing written" bash -c "
+  ! '$PJA' preview '$W/pv/pja/preview_gainmap.pja' '$W/pv/pja/preview_stereo.pja' -o '$W/pv/none/' 2> '$W/pv/none.err' &&
+  [ \$(grep -c 'no preview inside' '$W/pv/none.err') -eq 2 ] && [ ! -e '$W/pv/none' -o -z \"\$(ls '$W/pv/none')\" ]"
+check "preview names it NAME.preview.jpg beside the .pja" bash -c "
+  cp '$W/pv/pja/preview_both.pja' '$W/pv/b.pja' && '$PJA' preview -q '$W/pv/b.pja' && [ -s '$W/pv/b.preview.jpg' ]"
+check "preview over an existing output: rc 1 without -f, rc 0 with it" bash -c "
+  ! '$PJA' preview -q '$W/pv/b.pja' 2> /dev/null && '$PJA' preview -q -f '$W/pv/b.pja'"
+check "preview -n: nothing written" bash -c "
+  '$PJA' preview -q -n '$W/pv/b.pja' -o '$W/pv/dry.jpg' && [ ! -e '$W/pv/dry.jpg' ]"
+check "preview of a JPEG (not a .pja): rc 1" test "$(rc "$PJA" preview "$W/pv/in/preview_both.jpg" -o "$W/pv/j.jpg")" -eq 1
+check "preview --keep-corrupt: rc 2" test "$(rc "$PJA" preview --keep-corrupt "$W/pv/b.pja" -o "$W/pv/k.jpg")" -eq 2
+check "preview --max-output below the original: rc 1" test "$(rc "$PJA" preview --max-output=100 "$W/pv/b.pja" -o "$W/pv/m.jpg")" -eq 1
+
 echo "--- t"
 mkdir -p "$W/t"; cp "$W/pja/grayscale.pja" "$W/pja/color_plasma.pja" "$W/pja/gray2.pja" "$W/t/"
 cp "$W/p.pja" "$W/t/damaged.pja"

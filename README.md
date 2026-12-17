@@ -68,6 +68,7 @@ made on one opens on any other ([installing][wInstall], [platforms][wPlat]).
 pja a *.jpg --output-dir=packed   # compress many
 pja x packed/*.pja -o restored/   # and back
 pja list packed/*.pja             # sizes and hashes
+pja preview packed/*.pja          # the camera's own preview of each, without decoding it
 ```
 
 The command's manual is [doc/CLI.md](doc/CLI.md).
