@@ -213,7 +213,7 @@ static int filter_result(const unsigned char *a, size_t an, const unsigned char 
 
 /* what a newer PJA wrote: PJA_E_VERSION, never PJA_E_DATA nor a crash. A
    .pja (its version, its codec stream's first byte from 9 to 255), the
-   filter's versions and its records 04 to FE, a file record whose codec
+   filter's versions and its records 05 to FE, a file record whose codec
    stream is of a later version. pja is a .pja of a JPEG, not stored, with
    no extension (pja_compress's): its codec stream from byte 37 */
 static void versions(const unsigned char *pja, size_t pn) {
@@ -248,14 +248,21 @@ static void versions(const unsigned char *pja, size_t pn) {
   check(filter_result(f3, sizeof f3, b1, sizeof b1) == PJA_E_VERSION, "filter2, A of version 3: PJA_E_VERSION", "");
   check(filter_result(f2, sizeof f2, b2, sizeof b2) == PJA_E_VERSION, "filter2, B of version 2: PJA_E_VERSION", "");
   bad = 0;
-  for (int t = 0x04; t < 0xFF; t++) {
+  for (int t = 0x05; t < 0xFF; t++) {
     /* a raw record first, then the unknown one */
     unsigned char s1[] = {'P', 'J', 'A', 'F', 1, 0x00, 0x01, 'x', (unsigned char)t, 0x01, 0x01, 0xFF};
     unsigned char s2[] = {'P', 'J', 'A', 'F', 2, 0x00, 0x01, 'x', (unsigned char)t, 0x01, 0x01, 0xFF};
     bad += filter_result(s1, sizeof s1, 0, 0) != PJA_E_VERSION;
     bad += filter_result(s2, sizeof s2, b1, sizeof b1) != PJA_E_VERSION;
   }
-  check(bad == 0, "filter records 04 to FE: PJA_E_VERSION, both versions", "");
+  check(bad == 0, "filter records 05 to FE: PJA_E_VERSION, both versions", "");
+  {
+    /* 04 (0.9.17): a raw record, up to 64 MiB; past that, a data error */
+    static const unsigned char r4[] = {'P', 'J', 'A', 'F', 1, 0x04, 0x01, 'x', 0xFF},
+      r4big[] = {'P', 'J', 'A', 'F', 1, 0x04, 0x81, 0x80, 0x80, 0x20, 'x', 0xFF};
+    check(filter_result(r4, sizeof r4, 0, 0) == PJA_OK, "filter record 04: raw bytes", "");
+    check(filter_result(r4big, sizeof r4big, 0, 0) == PJA_E_DATA, "filter record 04 past 64 MiB: PJA_E_DATA", "");
+  }
   bad = 0;
   for (int v = 9; v < 256; v++) {
     /* a file of 100 bytes whose codec stream (10 bytes) is version v */
@@ -335,6 +342,26 @@ int main(int argc, char **argv) {
     }
     if (plasma) abbreviated(plasma);
     if (b444) { standard_tables(b444, 0); if (plasma) standard_tables(b444, plasma); }
+  }
+  {
+    /* raw runs (0.9.17): 200 KiB stays one 00 record, as in 0.9.16; 3 MiB
+       goes out as one 04 record, not twelve 00s; both come back */
+    static const size_t runs[] = {200 << 10, 3 << 20};
+    for (int k = 0; k < 2; k++) {
+      size_t rn = runs[k];
+      unsigned char *raw = malloc(rn);
+      uint32_t x = 12345;
+      for (size_t i = 0; i < rn; i++) { x = x * 1103515245u + 12345u; raw[i] = (unsigned char)(x >> 24) & 0x7F; }
+      src_t in = {raw, rn, 0, 4096};
+      dst_t e = {0}, b = {0};
+      int r = pja_filter_encode(rd, &in, wr, &e, 2);
+      int tag = r == PJA_OK && e.n > 6 ? e.d[5] : -1;
+      check(tag == (k ? 0x04 : 0x00), k ? "a 3 MiB raw run: one 04 record" : "a 200 KiB raw run: one 00 record", "");
+      src_t in2 = {e.d, e.n, 0, 4096};
+      r = pja_filter_decode(rd, &in2, wr, &b, 2);
+      check(r == PJA_OK && b.n == rn && memcmp(b.d, raw, rn) == 0, "raw run: round trip", "");
+      free(e.d); free(b.d); free(raw);
+    }
   }
   static const size_t steps[] = {1 << 20, 4096, 1000, 7, 1};
   dst_t enc = {0};

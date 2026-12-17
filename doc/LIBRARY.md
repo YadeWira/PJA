@@ -98,14 +98,27 @@ records, each a tag byte:
                              (0.5.0): its codec stream is that of the file
                              with the last 02's tables after its SOI, which
                              the stream leaves out (one bit says so)
+  04 n bytes                 n raw bytes (0.9.17), n 262,145 to 67,108,864
   FF                         the end
 ```
+
+**Long raw records (0.9.17).** Up to 0.9.16 raw bytes went out in 00
+records of 256 KiB, so a filter after PJA's (7-Zip's `-m0=PJA -m1=PMPA`)
+got the bytes PJA left alone cut in two every 256 KiB, with a record
+header in between: a file of its own format that crossed a cut was lost
+to it. Since 0.9.17 a run of raw bytes goes out whole, in 04 records of up
+to 64 MiB, so cuts are 256 times rarer; a run of 256 KiB or less is still
+a 00 record, so a stream without longer runs is byte for byte 0.9.16's.
+The encoder holds up to 64 MiB of a run in memory, and so does the
+decoder. A decoder of 0.9.16 or before stops at a 04 record with
+`PJA_E_VERSION` (7-Zip: "Unsupported Method"); 0.9.17 reads every older
+stream.
 
 A 02 record comes just before the first 03 record that needs other tables
 than the decoder has. A decoder of 0.4.0 or before stops at 02 or 03 with
 a data error.
 
-**Tags 04 to FE are reserved** for records of later releases. A decoder
+**Tags 05 to FE are reserved** for records of later releases. A decoder
 that meets one stops there: with `PJA_E_VERSION` since 0.9.5 (a newer PJA
 wrote the stream), with a data error (`PJA_E_DATA`) before; it never skips
 the record nor reads it as something else, and what came before it may
@@ -179,7 +192,7 @@ know, where 0.9.0 said `PJA_E_DATA`. Those bytes can also be damaged, and
 nothing tells the two apart there (a `.pja`'s hash covers the original,
 checked after its stream is decoded): a damaged byte that makes a codec
 stream's first byte 9 to 255, a version 8 flag or mode byte other than 0,
-or a filter record tag 04 to FE gives `PJA_E_VERSION` as well; damage
+or a filter record tag 05 to FE gives `PJA_E_VERSION` as well; damage
 anywhere else gives `PJA_E_DATA`. More codes may come; a caller treats one
 it does not know as an error.
 
@@ -189,7 +202,7 @@ between them through the filter, read 1 byte to 1 MiB at a time (the same
 stream every time), the stream twice over through version 2 (the second
 copy deduplicated), damaged and cut filter streams, and what a newer PJA
 would write (a `.pja` of version 5, codec streams of versions 9 to 255,
-`PJAF` 03, `PJAB` 02, records 04 to FE, a file record of a later codec
+`PJAF` 03, `PJAB` 02, records 05 to FE, a file record of a later codec
 stream): `PJA_E_VERSION` every time.
 
 ### Inside a FreePascal program: `pjaembed`

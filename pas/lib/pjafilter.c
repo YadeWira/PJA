@@ -17,8 +17,15 @@
                                    codec stream is that of the file with
                                    the tables put after its SOI, coded as
                                    known (pjamodel.SetGivenTables)
+       04 n bytes                  n raw bytes, n up to RAW_LONG (0.9.17): a
+                                   run of raw bytes longer than RAW_RUN,
+                                   kept whole for the filter after this
+                                   one (PMPA's, say), which finds nothing
+                                   cut in two at RAW_RUN; a decoder of
+                                   0.9.16 or before stops at it
+                                   (PJA_E_VERSION)
        FF                          the end
-     04 to FE are left for records of later releases: a decoder that
+     05 to FE are left for records of later releases: a decoder that
      meets one stops (PJA_E_VERSION since 0.9.5, PJA_E_DATA before), as
      it does at a version past its own.
 
@@ -100,10 +107,14 @@ void pjafilter_host(const host_t *h) { H = *h; }
 enum {
   MAX_FILE = 256 << 20,         /* the largest file recompressed; past it, raw */
   WINDOW = 1 << 20,             /* the encoder's first buffer */
-  RAW_RUN = 1 << 18,            /* the longest raw record */
+  RAW_RUN = 1 << 18,            /* the longest 00 record */
+#ifndef PJA_RAW_LONG
+#define PJA_RAW_LONG (64 << 20)
+#endif
+  RAW_LONG = PJA_RAW_LONG,      /* the longest 04 record */
   AHEAD_BYTES = 64 << 20,       /* the files' bytes in the pool at most */
   IOBUF = 1 << 16,              /* the decoder's read buffer */
-  TAG_RAW = 0x00, TAG_FILE = 0x01, TAG_TABLES = 0x02, TAG_FILE_T = 0x03, TAG_END = 0xFF,
+  TAG_RAW = 0x00, TAG_FILE = 0x01, TAG_TABLES = 0x02, TAG_FILE_T = 0x03, TAG_RAW_LONG = 0x04, TAG_END = 0xFF,
   MAX_TABLES = 1 << 16,         /* the longest JPEG of tables taken */
   TABLES_AHEAD = 16 << 20,      /* how far ahead the first tables are looked for */
   /* the longest run without FF taken as entropy-coded data: a JPEG's has
@@ -309,7 +320,7 @@ static void put_num(out_t *o, uint64_t v) {
 }
 static void put_raw(out_t *o, const uint8_t *b, size_t n) {
   if (!n) return;
-  uint8_t t = TAG_RAW;
+  uint8_t t = n > RAW_RUN ? TAG_RAW_LONG : TAG_RAW;
   put(o, &t, 1); put_num(o, n); put(o, b, n);
 }
 
@@ -434,9 +445,10 @@ static void dedup_put(dedup_t *d, out_t *ob, const uint8_t *b, size_t n) {
    AHEAD_BYTES) ahead of the oldest, which is written as soon as it is done,
    with the raw bytes before it; so reading, compressing and writing
    overlap. What is written does not depend on any of this (nor on how the
-   bytes were read): raw bytes go out in records of RAW_RUN bytes counted
+   bytes were read): raw bytes go out in records of RAW_LONG bytes counted
    from the end of the last file written, the rest of a run just before the
-   next file. */
+   next file (a 00 record if it is RAW_RUN bytes or less, so a stream
+   without longer runs is the same as 0.9.16's). */
 
 typedef struct {
   pja_read_fn read;
@@ -488,9 +500,9 @@ static void fill(in_t *s, size_t *x) {
   else s->have += (size_t)got;
 }
 
-/* raw bytes up to `to`: whole RAW_RUN records only, unless `all` */
+/* raw bytes up to `to`: whole RAW_LONG records only, unless `all` */
 static void raw_upto(in_t *s, out_t *o, size_t to, int all) {
-  while (to - s->rs >= RAW_RUN) { put_raw(o, s->buf + s->rs, RAW_RUN); s->rs += RAW_RUN; }
+  while (to - s->rs >= RAW_LONG) { put_raw(o, s->buf + s->rs, RAW_LONG); s->rs += RAW_LONG; }
   if (all) { put_raw(o, s->buf + s->rs, to - s->rs); s->rs = to; }
 }
 
@@ -887,8 +899,8 @@ static int decode(pja_read_fn read, void *read_ctx, pja_read_fn read_b, void *re
       if (!rd_num(&r, &n) || !n || n > MAX_TABLES) break;
       if (rd(&r, tab, (size_t)n) != n || !tables_segments(tab, (size_t)n)) break;
       tabn = (size_t)n;
-    } else if (t == TAG_RAW) {
-      if (!rd_num(&r, &n) || !n || n > RAW_RUN) break;
+    } else if (t == TAG_RAW || t == TAG_RAW_LONG) {
+      if (!rd_num(&r, &n) || !n || n > (t == TAG_RAW ? RAW_RUN : RAW_LONG)) break;
       uint8_t *b = H.alloc((size_t)n);
       if (!b) { res = PJA_E_MEMORY; break; }
       it->file = 0; it->job.in = b; it->job.size = (size_t)n; it->job.out = 0;
@@ -915,7 +927,7 @@ static int decode(pja_read_fn read, void *read_ctx, pja_read_fn read_b, void *re
     } else {
       /* 04 to FE: a record of a later PJA; anything else (the end of the
          input) a data error */
-      if (t >= 0x04 && t < TAG_END) res = PJA_E_VERSION;
+      if (t >= 0x05 && t < TAG_END) res = PJA_E_VERSION;
       break;
     }
   }
