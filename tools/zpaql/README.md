@@ -32,7 +32,10 @@ for what it uses.
 An `if` on a constant compiles only the branch taken (its test, too, is
 gone): the shared sources say `if PJAX:`, `if PJALL:` or `if PJALSX:` for
 what only one program has, and the frozen programs, compiled with them 0,
-come out as they were, byte for byte. One thing to keep that way: a
+come out as they were, byte for byte. `NOARITH` (0 for all of PJA's programs) leaves
+the arithmetic coder out of `huff.zl`, as pjax does: for a program built
+outside PJA from these sources (PPA's JNG decoder; pja78's program with it
+is 27,967 bytes instead of 32,954, and refuses an arithmetic JPEG). One thing to keep that way: a
 function's locals get their places in the order `ast.walk` meets their
 first assignment, level by level, so moving an assignment into such an
 `if` can swap two locals' places and change a frozen program. Leave the

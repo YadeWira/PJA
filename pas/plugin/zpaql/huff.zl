@@ -592,8 +592,10 @@ def recompose():
         while p < SCUT[si]:
             putbyte(H[rawbase + p])
             p += 1
-        if PJAX:
-            # Huffman only: pjax leaves the arithmetic coder out
+        if PJAX or NOARITH:
+            # Huffman only: pjax leaves the arithmetic coder out, and so does
+            # a program built with NOARITH = 1 (none of PJA's codecs: PPA's
+            # JNG decoder, 0.9.18's pja78 with it is 27,967 bytes, not 32,954)
             if arithmetic:
                 error()
             encodescan(si)

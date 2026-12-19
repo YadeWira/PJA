@@ -342,8 +342,9 @@ def build(check):
         # PJAX, PJALL, PJALSX, PJA7: the constants the shared sources test for
         # what pjax, pjall, pjalsx or the version 7 codecs have and the frozen
         # programs have not (zpaqlc compiles only the branch taken); SVER, the
-        # stream version the decoder reads
-        return ('PJAX = %d\nPJALL = %d\nPJALSX = %d\nPJA7 = %d\nSVER = %d\n' % (pjax, pjall, pjalsx, pja7, 7 if pja7 else 5) +
+        # stream version the decoder reads; NOARITH, 0 here: 1 leaves the
+        # arithmetic coder out (huff.zl), for a program outside PJA (PPA's JNG)
+        return ('PJAX = %d\nPJALL = %d\nPJALSX = %d\nPJA7 = %d\nSVER = %d\nNOARITH = 0\n' % (pjax, pjall, pjalsx, pja7, 7 if pja7 else 5) +
                 ''.join(open(os.path.join(ZL, f)).read() + '\n' if f != 'consts.zl' else consts + '\n'
                         for f in files) + (consts7 if pja7 else ''))
 
