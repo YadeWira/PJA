@@ -93,6 +93,9 @@ type
   produces a value that does not fit. model: which one; each is a different
   stream. mkV7 needs pjav7 in the program (V7Code). }
 function CodeBand(var cd: TCoder; var j: TJpeg; band: Integer; model: TModelKind = mkFull): Boolean;
+{ CodeBand for jv, a band's view (pjajpeg.BandView of the band's MCU rows):
+  all of its rows, the same decisions as the band in the whole. }
+function CodeBandView(var cd: TCoder; var jv: TJpeg; model: TModelKind): Boolean;
 { Frees the models this thread kept for its next file (threadvars, which
   FreePascal does not free when a thread ends). Each thread that codes calls
   it before it ends: the library starts threads on every call. }
@@ -1675,8 +1678,9 @@ begin
                    @nzOut[0], wk);
 end;
 
-function CodeBand(var cd: TCoder; var j: TJpeg; band: Integer; model: TModelKind): Boolean;
-var c, nb: Integer; ok: Boolean; lumaNz, other: TByteArr; sx, sy, m0, m1: SizeInt; pc: PSmallInt;
+{ MCU rows m0 to m1 of j: a band of the whole, or all of a band's view }
+function CodeRows(var cd: TCoder; var j: TJpeg; m0, m1: SizeInt; model: TModelKind): Boolean;
+var c: Integer; ok: Boolean; lumaNz, other: TByteArr; sx, sy: SizeInt; pc: PSmallInt;
     dcrs: array of TByteArr; pd: PByte;
   { the variant compiled for the model and the direction }
   function CC(var cd: TCoder; var cp: TComponent; const qt: array of Word; var m: TCoefModel;
@@ -1698,9 +1702,6 @@ var c, nb: Integer; ok: Boolean; lumaNz, other: TByteArr; sx, sy, m0, m1: SizeIn
     else Result := CodeComponentFastDec(cd, cp, qt, m, lumaNz, lumaW, sx, sy, y0, y1, nzOut);
   end;
 begin
-  nb := BandCount(j);
-  if (band < 0) or (band >= nb) then Exit(False);
-  m0 := SizeInt(j.mcusy) * band div nb; m1 := SizeInt(j.mcusy) * (band + 1) div nb;
   if model = mkV7 then begin PoolLuma.InitV7(False); PoolChroma.InitV7(True); end
   else begin PoolLuma.Init(model = mkFast, False); PoolChroma.Init(model = mkFast, True); end;
   lumaNz := nil; dcrs := nil; SetLength(dcrs, Length(j.comp));
@@ -1727,6 +1728,19 @@ begin
     if not ok then Exit(False);
   end;
   Result := True;
+end;
+
+function CodeBand(var cd: TCoder; var j: TJpeg; band: Integer; model: TModelKind): Boolean;
+var nb: Integer;
+begin
+  nb := BandCount(j);
+  if (band < 0) or (band >= nb) then Exit(False);
+  Result := CodeRows(cd, j, SizeInt(j.mcusy) * band div nb, SizeInt(j.mcusy) * (band + 1) div nb, model);
+end;
+
+function CodeBandView(var cd: TCoder; var jv: TJpeg; model: TModelKind): Boolean;
+begin
+  Result := CodeRows(cd, jv, 0, jv.mcusy, model);
 end;
 
 

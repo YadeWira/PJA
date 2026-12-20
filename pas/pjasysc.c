@@ -67,6 +67,9 @@ typedef struct {
   intptr_t eobrun, be;
   uint8_t bebuf[HE_BEBUF];
   hetab_t tab[4];                       /* scratch: each slot's tables */
+  /* more units follow in another call (pjajpeg's TScanStream: a scan
+     written a band at a time): the scan is not closed at total */
+  intptr_t more;
 } hencscan_t;
 
 typedef struct { uint8_t *o; intptr_t n; uint64_t acc; int nacc; } hw_t;
@@ -298,7 +301,7 @@ intptr_t pjasys_huffenc(hencscan_t *S) {
     }
     if (++ux == S->unitsX) { ux = 0; uy++; }
   }
-  if (r == HE_OK) {
+  if (r == HE_OK && !S->more) {
     if (S->progressive && !hp_flush(&w, S, &tb[0])) return HE_FAIL;
     hw_align(&w, S->padbit);
   }

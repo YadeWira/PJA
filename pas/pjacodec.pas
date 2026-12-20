@@ -251,6 +251,8 @@ type
       thread writes it }
     live: TLiveStream;
     model: TModelKind;      { a JPEG's coefficients: which model; mkBlend, samples }
+    { j is a band's view (BandView): all of it, CodeBandView }
+    view: Boolean;
     ok: Boolean;
   end;
   PBandJob = ^TBandJob;
@@ -276,6 +278,7 @@ begin
     end;
     if b.symbols then b.ok := CodeJlsSymbolStream(cd, b.jl^)
     else if b.jl <> nil then b.ok := CodeJlsBand(cd, b.jl^, b.band, b.model = mkBlend)
+    else if b.view then b.ok := CodeBandView(cd, b.j^, b.model)
     else b.ok := CodeBand(cd, b.j^, b.band, b.model);
     if b.encoding then b.output := cd.enc.Finish;
   except
@@ -771,6 +774,8 @@ begin
           if Length(ownHead) > 0 then head := ownHead else head := HeadBytes(j);
           cr := DecodeHead(head, Length(jpeg), h);
           headOk := cr.Ok and not h.isLs and (h.nb = nb);
+          { the readers' copy of the coefficients (ParseHeaders leaves them out) }
+          if headOk then AllocCoefficients(h.j);
         except
           headOk := False;
         end;
@@ -979,6 +984,52 @@ begin
   jl := h.jl; symbols := h.symbols;
 end;
 
+{ The bands of a JPEG ScanStreamable takes, each decoded into a view of its
+  own rows (BandView) and written out in order (TScanStream), then let go:
+  at most threads bands' coefficients in memory instead of the photo's.
+  0: done, jpeg the JPEG; 1: a band does not decode (a damaged stream);
+  2: the writer could not take it (Recompose then does it, from the whole) }
+function DecodeStreamed(var h: THead; const stream: TBytes; const r: array of TRange; model: TModelKind;
+                        threads: Integer; expected: SizeInt; out jpeg: TBytes): Integer;
+var views: array of TJpeg; jobs: array of TBandJob; th: array of TBandThread; st: TScanStream;
+    nb, b, e, next, w: Integer;
+begin
+  jpeg := nil;
+  nb := h.nb;
+  w := Max(1, threads);
+  views := nil; jobs := nil; th := nil;
+  SetLength(views, nb); SetLength(jobs, nb); SetLength(th, nb);
+  for b := 0 to nb - 1 do begin
+    jobs[b] := Default(TBandJob);
+    jobs[b].j := @views[b]; jobs[b].view := True; jobs[b].band := b; jobs[b].encoding := False;
+    jobs[b].model := model; jobs[b].input := stream; jobs[b].first := r[b].first; jobs[b].last := r[b].last;
+    th[b] := nil;
+  end;
+  ScanStreamBegin(st, h.j, expected);
+  Result := 0;
+  next := 0;
+  try
+    for e := 0 to nb - 1 do begin
+      { up to w bands decoding (or decoded, waiting their turn) at a time }
+      while (next < nb) and (next - e < w) do begin
+        BandView(h.j, SizeInt(h.j.mcusy) * next div nb, SizeInt(h.j.mcusy) * (next + 1) div nb, views[next]);
+        if w > 1 then th[next] := NewBandThread(@jobs[next]);
+        if th[next] <> nil then th[next].Start else RunBand(jobs[next]);
+        Inc(next);
+      end;
+      if th[e] <> nil then begin th[e].Join; th[e].Free; th[e] := nil; end;
+      if not jobs[e].ok then Exit(1);
+      if not ScanStreamBand(st, h.j, views[e], e = nb - 1) then Exit(2);
+      views[e] := Default(TJpeg);
+    end;
+    ScanStreamEnd(st, h.j, jpeg);
+  finally
+    { never left running on views about to be freed }
+    for b := 0 to nb - 1 do
+      if th[b] <> nil then begin th[b].Join; th[b].Free; end;
+  end;
+end;
+
 function DecompressOne(const stream: TBytes; base: SizeInt; out jpeg: TBytes; maxRaw: SizeInt; threads: Integer;
                        expected: SizeInt; const quirks: TQuirks): TCodecResult;
 const
@@ -1057,7 +1108,9 @@ begin
         pre := Copy(rp.raw, 0, rp.decoded);
         if not IsJls(pre) then begin
           jr := ParseHeaders(pre, h.j);
-          early := jr.Ok and (h.j.eoi = eoi) and not h.j.lossless;
+          { a JPEG written a band at a time needs its padding bits first }
+          early := jr.Ok and (h.j.eoi = eoi) and not h.j.lossless and
+                   not ((model = mkV7) and ScanStreamable(h.j));
         end;
       end;
       Break;
@@ -1111,6 +1164,17 @@ begin
     jobs[b].band := b; jobs[b].encoding := False; jobs[b].input := stream;
     jobs[b].first := r[b].first; jobs[b].last := r[b].last;
   end;
+  { version 7's coefficients a band at a time, when the JPEG lets them }
+  if not early and not h.isLs and (model = mkV7) and ScanStreamable(h.j) then begin
+    case DecodeStreamed(h, stream, r, model, threads, expected, jpeg) of
+      0: Exit;
+      1: begin jpeg := nil; Exit(CodecFail(ceBadStream)); end;
+    end;
+    { else the whole, as before }
+    jpeg := nil;
+  end;
+  { the bands' coefficients (ParseHeaders leaves them out) }
+  if not h.isLs then AllocCoefficients(h.j);
   if early then begin
     { the bands on the other threads, the raw bytes' rest here; the
       padding bits into a copy of the scans, which the bands read }
