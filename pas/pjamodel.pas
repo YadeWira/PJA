@@ -41,7 +41,8 @@ type
     enc: TArithEncoder;
     dec: TArithDecoder;
     procedure InitEncoder;
-    procedure InitDecoder(const data: TBytes; first: SizeInt);
+    { last < 0: to data's end }
+    procedure InitDecoder(const data: TBytes; first: SizeInt; last: SizeInt = -1);
     { The same over a stream another thread is writing (pjaarith.TLiveStream). }
     procedure InitLiveEncoder(s: TLiveStream);
     procedure InitLiveDecoder(s: TLiveStream);
@@ -241,8 +242,8 @@ const
 procedure TCoder.InitEncoder;
 begin encoding := True; enc.Init; end;
 
-procedure TCoder.InitDecoder(const data: TBytes; first: SizeInt);
-begin encoding := False; dec.Init(data, first); end;
+procedure TCoder.InitDecoder(const data: TBytes; first: SizeInt; last: SizeInt);
+begin encoding := False; dec.Init(data, first, last); end;
 
 procedure TCoder.InitLiveEncoder(s: TLiveStream);
 begin encoding := True; enc.InitLive(s); end;
@@ -1419,7 +1420,7 @@ begin
     dc.x1 := dc.x1 shl 8;
     dc.x2 := (dc.x2 shl 8) or 255;
     if dc.live <> nil then b := dc.live.Get(dc.p)
-    else if (dc.p >= 0) and (dc.p < Length(dc.d)) then b := dc.d[dc.p] else b := 0;
+    else if (dc.p >= 0) and (dc.p < dc.e) then b := dc.d[dc.p] else b := 0;
     Inc(dc.p);
     dc.x := (dc.x shl 8) or b;
   end;

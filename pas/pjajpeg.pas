@@ -321,6 +321,9 @@ implementation
 uses Math;
 
 const
+  { EncodeScanC asks HuffEncodeScan for this much room ahead of what it
+    has written, and grows the buffer (doubling it) when there is less }
+  UNIT_ROOM = 6144;
   ERROR_NAMES: array[TJpegError] of string = (
     'None',
     'NotJpeg', 'Truncated', 'BadSegment', 'UnexpectedMarker',
@@ -1880,7 +1883,7 @@ end;
   some block would fall outside its component, or if it did not write the
   scan (then nothing of wr has changed but bytes past wr.n) }
 function EncodeScanC(var wr: TBitWriter; const j: TJpeg; const s: TScan): Boolean;
-const HE_ROOM = 2; UNIT_ROOM = 6144;
+const HE_ROOM = 2;
 var hs: THuffEncScan; i: Integer; r: SizeInt; bws, hh, vv, preds: array[0..3] of SizeInt;
     coefs: array[0..3] of PSmallInt;
 begin
@@ -2007,7 +2010,10 @@ begin
   Result := True;
 end;
 
-function ReadSof(const d: TBytes; p, last: SizeInt; var j: TJpeg): TJpegError;
+{ alloc: the coefficients' arrays, zeroed; not when every scan comes from
+  a reference (ParseWith's ref), whose arrays j takes then (a photo's
+  coefficients, allocated and never written, were a compression's peak) }
+function ReadSof(const d: TBytes; p, last: SizeInt; var j: TJpeg; alloc: Boolean = True): TJpegError;
 var nf, i, k: Integer; blocks: Int64; q: SizeInt;
 begin
   if last - p < 6 then Exit(jeBadSof);
@@ -2072,6 +2078,7 @@ begin
       Inc(blocks, Int64(bw) * bh);
     end;
   if blocks > MAX_BLOCKS then Exit(jeTooLarge);
+  if not alloc then Exit(jeNone);
   for i := 0 to nf - 1 do
     with j.comp[i] do begin
       SetLength(coef, bw * bh * 64);
@@ -2363,7 +2370,7 @@ begin
     if (j.comp[i].id <> ref.comp[i].id) or (j.comp[i].h <> ref.comp[i].h) or (j.comp[i].v <> ref.comp[i].v) or
        (j.comp[i].tq <> ref.comp[i].tq) or (j.comp[i].bw <> ref.comp[i].bw) or (j.comp[i].bh <> ref.comp[i].bh) or
        (j.comp[i].bwReal <> ref.comp[i].bwReal) or (j.comp[i].bhReal <> ref.comp[i].bhReal) or
-       (Length(j.comp[i].coef) <> Length(ref.comp[i].coef)) then Exit;
+       (Int64(j.comp[i].bw) * j.comp[i].bh * 64 <> Length(ref.comp[i].coef)) then Exit;
   { the scan's header, as the decoder reads it }
   if (s.ncomp <> rs.ncomp) or (s.ncomp < 0) or (s.ncomp > 4) or (s.ss <> rs.ss) or (s.se <> rs.se) or
      (s.ah <> rs.ah) or (s.al <> rs.al) or (s.ri <> rs.ri) or (s.maxEob <> rs.maxEob) then Exit;
@@ -2591,7 +2598,7 @@ begin
       $C0, $C1, $C2, $C9, $CA, $C3: begin
              if haveFrame then Exit(Fail(jeRepeatedSof, p - 1));
              j.lossless := m = $C3;
-             e := ReadSof(data, first, last, j);
+             e := ReadSof(data, first, last, j, ref = nil);
              if e <> jeNone then Exit(Fail(e, first, m));
              j.progressive := (m = $C2) or (m = $CA);
              j.arithmetic := m >= $C9;
@@ -2694,7 +2701,10 @@ begin
   if expected > 0 then begin
     room := Length(j.raw);
     for i := 0 to High(j.comp) do room := room + 2 * Length(j.comp[i].coef) + 4 * Length(j.comp[i].samples);
-    SetLength(wr.d, Min(expected, room) + 64);
+    { with EncodeScanC's room past the end: a buffer of the size expected
+      exactly would double for the scan's last bytes (an 18 MB photo held
+      36 MB more at its peak) }
+    SetLength(wr.d, Min(expected, room) + 64 + UNIT_ROOM);
   end else SetLength(wr.d, Length(j.raw) * 4 + 4096);
   from := 0;
   for i := 0 to High(j.scans) do begin

@@ -108,12 +108,13 @@ end;
 
 function Unpack(const pja: TBytes; maxOutput: QWord; out original: TBytes; out expected: THash16;
                 threads: Integer; salvage: Boolean): TPackResult;
-var p: TPja; actual: THash16; cap: QWord; again: TCodecResult;
+var p: TPja; actual: THash16; cap: QWord; again: TCodecResult; at: SizeInt;
 begin
   original := nil;
   FillChar(expected, SizeOf(expected), 0);
   Result := PackFail(ukOk);
-  Result.fmt := Open(pja, p);
+  { the payload read in place, not copied (pja's tail) }
+  Result.fmt := OpenAt(pja, p, at);
   if not Result.fmt.Ok then begin Result.err := ukFormat; Exit; end;
   expected := p.hash;
   Result.ext := p.ext;
@@ -122,16 +123,16 @@ begin
   cap := p.orig_size;
   if cap > QWord(High(SizeInt)) then cap := QWord(High(SizeInt));
   StageEnter(stDecode);
-  if p.stored then original := p.payload
+  if p.stored then original := Copy(pja, at, Length(pja) - at)
   else begin
-    Result.codec := Decompress(p.payload, original, SizeInt(cap), threads, SizeInt(cap));
+    Result.codec := DecompressPayload(pja, at, original, SizeInt(cap), threads, SizeInt(cap));
     { longer than it declares: a damaged orig_size, or a damaged stream.
       Decoded again up to the caller's cap, it is a SizeMismatch with what
       it gives; the first answer stands if that fails too }
     if salvage and (Result.codec.err = ceTooLarge) and (p.orig_size < maxOutput) then begin
       cap := maxOutput;
       if cap > QWord(High(SizeInt)) then cap := QWord(High(SizeInt));
-      again := Decompress(p.payload, original, SizeInt(cap), threads, 0);
+      again := DecompressPayload(pja, at, original, SizeInt(cap), threads, 0);
       if again.Ok then Result.codec := again;
     end;
     if not Result.codec.Ok then begin original := nil; Result.err := ukCodec; Exit; end;

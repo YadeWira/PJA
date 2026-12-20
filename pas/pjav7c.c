@@ -31,7 +31,8 @@
 
 /* pjaarith's TAdaptiveBit and TArithDecoder, as FreePascal lays them out */
 typedef struct { uint16_t p; uint8_t n, pad; } abit_t;
-typedef struct { uint32_t x1, x2, x; const uint8_t *d; intptr_t p; void *live; } adec_t;
+/* e: d's bytes before e only, zeros from there (pjaarith.TArithDecoder) */
+typedef struct { uint32_t x1, x2, x; const uint8_t *d; intptr_t p; void *live; intptr_t e; } adec_t;
 /* the encoder's state; its bytes gather in buf and go out through the put
    callback when it is full and when the component ends (pjav7.TV7Encoder) */
 #define EBUF 4096
@@ -160,11 +161,7 @@ static inline int dbit(adec_t *dc, uint32_t p16) {
     uint32_t b;
     dc->x1 <<= 8; dc->x2 = (dc->x2 << 8) | 255;
     if (dc->live) b = T.get(dc->live, dc->p);
-    else {
-      /* a FreePascal dynamic array: its high index just before the data */
-      intptr_t len = dc->d ? ((const intptr_t *)dc->d)[-1] + 1 : 0;
-      b = dc->p >= 0 && dc->p < len ? dc->d[dc->p] : 0;
-    }
+    else b = dc->p >= 0 && dc->p < dc->e ? dc->d[dc->p] : 0;
     dc->p++;
     dc->x = (dc->x << 8) | b;
   }

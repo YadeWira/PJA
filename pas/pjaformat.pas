@@ -75,6 +75,9 @@ function ValidateDescriptor(origSize: QWord; payloadSize: QWord; stored: Boolean
 
 { Header, then descriptor; only then is the payload handed out. }
 function Open(const data: TBytes; out p: TPja): TPjaResult;
+{ Open without the payload's copy: p.payload stays nil and the payload is
+  data[at..] (to data's end). }
+function OpenAt(const data: TBytes; out p: TPja; out at: SizeInt): TPjaResult;
 
 { An extension the format keeps: 0 to MAX_EXT letters, digits, '_' or '-'.
   Anything else is not written (the reader then names the file by its
@@ -197,8 +200,21 @@ begin
 end;
 
 function Open(const data: TBytes; out p: TPja): TPjaResult;
+var at: SizeInt;
+begin
+  Result := OpenAt(data, p, at);
+  if not Result.Ok then Exit;
+  { Copy does NOT range-check, not even with $R+: it trims silently. The
+    length is already validated; this is what actually remains. }
+  p.payload := Copy(data, at, Length(data) - at);
+  if Length(p.payload) <> Length(data) - at then
+    raise ERangeError.Create('Open: the payload did not come out whole');
+end;
+
+function OpenAt(const data: TBytes; out p: TPja; out at: SizeInt): TPjaResult;
 var rest, desc: SizeInt; flags, ver: Byte; n, i: Integer; check: THash16;
 begin
+  at := 0;
   Clear(p);
   Result := ReadHeader(data, flags, ver);
   if not Result.Ok then Exit;
@@ -226,11 +242,7 @@ begin
   p.stored := (flags and FLAG_STORED) <> 0;
   Result := ValidateDescriptor(p.orig_size, QWord(rest - desc), p.stored);
   if not Result.Ok then begin Clear(p); Exit; end;
-  { Copy does NOT range-check, not even with $R+: it trims silently. The
-    length is already validated above; this is what actually remains. }
-  p.payload := Copy(data, HEADER_SIZE + desc, rest - desc);
-  if Length(p.payload) <> rest - desc then
-    raise ERangeError.Create('Open: the payload did not come out whole');
+  at := HEADER_SIZE + desc;
 end;
 
 { ------------------------------------------------------------------------ }
