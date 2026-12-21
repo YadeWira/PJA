@@ -110,6 +110,10 @@ class CompileError(Exception):
     pass
 
 
+# Python 3.8's ast.Index; None where it is gone
+_AST_INDEX = getattr(ast, 'Index', None)
+
+
 def err(node, msg):
     raise CompileError('line %s: %s' % (getattr(node, 'lineno', '?'), msg))
 
@@ -662,6 +666,9 @@ class Compiler:
         a = self.asm
         space = self.subscript_space(node)
         idx = node.slice
+        # Python 3.8 wraps the index in ast.Index (gone from 3.9's trees)
+        if _AST_INDEX is not None and isinstance(idx, _AST_INDEX):
+            idx = idx.value
         if space == 'A':
             base = self.arrays[node.value.id][0]
             self.expr(idx, depth)
