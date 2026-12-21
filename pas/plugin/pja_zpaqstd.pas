@@ -134,10 +134,15 @@ var
   ThreadsGiven: LongInt = 1;
   Running: LongInt = 0;
 
-{ a call starts: the threads its file's bands get; Leave when it ends }
+{ a call starts: the threads its file's bands get; Leave when it ends.
+  The models' tables (about 18 MB: the raw bytes' order-2 one is 16) are
+  threadvars, and zpaq-std's threads come and go: nothing frees a foreign
+  thread's when it ends. So a call takes them from pjamodel's shelf and
+  puts them back (as pjaembed does), and so do the queries and detect() }
 function Enter: Integer;
 var k: LongInt;
 begin
+  UnparkThreadModels;
   k := InterLockedIncrement(Running);
   if k < 1 then k := 1;
   Result := ThreadsGiven div k;
@@ -146,6 +151,7 @@ end;
 
 procedure Leave;
 begin
+  ParkThreadModels;
   InterLockedDecrement(Running);
 end;
 
@@ -250,7 +256,7 @@ end;
   else, so that each block's stream is the one its ZPAQL decodes }
 function CompressAs(ls: Boolean; src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt;
   level: LongInt; threads: Integer; v7: Boolean = False): Int64;
-var stream, d: TBytes; r: TCodecResult; j: TJpeg; jl: TJls; symbols: Boolean; v: TVerdict; size: SizeUInt;
+var stream, d: TBytes; r: TCodecResult; j: TJpeg; jl: TJls; symbols, known: Boolean; v: TVerdict; size: SizeUInt;
 begin
   if (n > MAX_BLOCK) or (level <> LEVEL_FULL) then Exit(ZS_ERR_DATA);
   try
@@ -261,8 +267,12 @@ begin
       verified already is only taken apart. With the fragments after it,
       only if its EOI comes before them: they then go to raw as they are,
       and the block rebuilds as the file did }
-    if not ls and BlockVerdict(src, n, v, size) and v.rt and (v.pja or v.pja7) and Decompose(d, j).Ok and
-       (SizeUInt(j.eoi) <= size) then
+    known := not ls and BlockVerdict(src, n, v, size) and v.rt and (v.pja or v.pja7);
+    { version 7: a band at a time, when the JPEG lets it (nearly every
+      photo), not the whole photo's coefficients }
+    if known and v7 and CompressVerifiedBands(d, SizeInt(size), stream, threads) then
+      r := Default(TCodecResult)
+    else if known and Decompose(d, j).Ok and (SizeUInt(j.eoi) <= size) then
       r := CompressVerified(d, j, stream, threads, v7)
     else
       r := Compress(d, stream, False, threads, False, False, v7);
@@ -368,11 +378,13 @@ begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) then Exit;
+  UnparkThreadModels;
   try
     Result := ZpaqlJlsxArgs(Bytes(src, n));
   except
     Result := -1;
   end;
+  ParkThreadModels;
 end;
 
 { pjall: a lossless JPEG's version 5 stream, its ZPAQL's }
@@ -407,11 +419,13 @@ begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) then Exit;
+  UnparkThreadModels;
   try
     Result := ZpaqlLjpegArgs(Bytes(src, n));
   except
     Result := -1;
   end;
+  ParkThreadModels;
 end;
 
 function XDecompressIn(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt;
@@ -462,11 +476,13 @@ begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) then Exit;
+  UnparkThreadModels;
   try
     Result := ZpaqlPjaxArgs(Bytes(src, n), True);
   except
     Result := -1;
   end;
+  ParkThreadModels;
 end;
 
 function Pja7Query(what: LongInt; src: Pointer; n: SizeUInt): Int64; cdecl;
@@ -474,11 +490,13 @@ begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) then Exit;
+  UnparkThreadModels;
   try
     Result := ZpaqlArgs7(Bytes(src, n));
   except
     Result := -1;
   end;
+  ParkThreadModels;
 end;
 
 function XQuery(what: LongInt; src: Pointer; n: SizeUInt): Int64; cdecl;
@@ -486,11 +504,13 @@ begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) then Exit;
+  UnparkThreadModels;
   try
     Result := ZpaqlPjaxArgs(Bytes(src, n));
   except
     Result := -1;
   end;
+  ParkThreadModels;
 end;
 
 function CodecDecompressIn(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt;
@@ -534,11 +554,13 @@ begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) then Exit;
+  UnparkThreadModels;
   try
     Result := ZpaqlArgs(Bytes(src, n));
   except
     Result := -1;
   end;
+  ParkThreadModels;
 end;
 
 function LsQuery(what: LongInt; src: Pointer; n: SizeUInt): Int64; cdecl;
@@ -546,11 +568,13 @@ begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) then Exit;
+  UnparkThreadModels;
   try
     Result := ZpaqlJlsArgs(Bytes(src, n));
   except
     Result := -1;
   end;
+  ParkThreadModels;
 end;
 
 { the JPEG 2000 codec (pjazsj2k): a version 8 stream, modes 0 and 1 }
@@ -598,11 +622,13 @@ begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) then Exit;
+  UnparkThreadModels;
   try
     Result := PjkArgs(Bytes(src, n));
   except
     Result := -1;
   end;
+  ParkThreadModels;
 end;
 
 function DetectTakes(codecName: PChar; src: Pointer; n: SizeUInt): LongInt;
@@ -736,7 +762,8 @@ end;
 function zpaqstd_detect_v1(codecName: PChar; src: Pointer; n: SizeUInt): LongInt; cdecl;
 var d: TBytes; k: TFormatKind; mine: Boolean;
 begin
-  Result := DetectTakes(codecName, src, n);
+  UnparkThreadModels;
+  try Result := DetectTakes(codecName, src, n); finally ParkThreadModels; end;
   if Result <> 0 then Exit;
   k := FormatOf(codecName);
   if (k = fkNone) or (src = nil) or (n < 4) then Exit;

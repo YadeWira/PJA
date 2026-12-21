@@ -165,6 +165,12 @@ function Compress(const jpeg: TBytes; out stream: TBytes; verify: Boolean = True
   decodes the block and compares it. }
 function CompressVerified(const jpeg: TBytes; var j: TJpeg; out stream: TBytes; threads: Integer = 1;
                           v7: Boolean = False): TCodecResult;
+{ CompressVerified for version 7, a band at a time (EncodeStreamed): the
+  same stream without the whole photo's coefficients. jpeg may have bytes
+  after the file (zpaq-std's list of fragments), the file's size bytes with
+  its EOI in them. False: not such a JPEG, nothing written; the caller
+  takes the other road }
+function CompressVerifiedBands(const jpeg: TBytes; size: SizeInt; out stream: TBytes; threads: Integer = 1): Boolean;
 { What the zpaq-std plugin's pjax codec writes: version 5 or 6 for a
   Huffman JPEG (8 or 12 bits, DNL, quirks), its parts version 5 and Huffman
   too, nothing as bytes: what pjax's ZPAQL decodes. }
@@ -1394,6 +1400,14 @@ begin
       if th[b] <> nil then begin th[b].Join; th[b].Free; end;
     if not Result then jobs := nil;
   end;
+end;
+
+function CompressVerifiedBands(const jpeg: TBytes; size: SizeInt; out stream: TBytes; threads: Integer): Boolean;
+var j: TJpeg; jobs: TBandJobs;
+begin
+  stream := nil;
+  Result := ParseSkipping(jpeg, j).Ok and (j.eoi <= size) and ScanStreamable(j) and
+            EncodeStreamed(jpeg, j, threads, mkV7, jobs) and Build(HeadBytes(j), jobs, stream);
 end;
 
 function CompressAt(const jpeg: TBytes; out stream: TBytes; verify: Boolean; threads: Integer;
