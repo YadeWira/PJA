@@ -1342,11 +1342,93 @@ begin
   StageEnter(was);
 end;
 
+{ The bands of a JPEG ParseSkipping read, each read from the file into a
+  view of its own rows (TScanReader: decoded, written again and compared
+  with the file's bytes), given to the model on a thread and let go: at most
+  threads bands' coefficients in memory instead of the photo's. True: every
+  band coded, jobs' outputs the stream's bands, j's padding bit set, and the
+  file what Recompose makes of them; False: VerifyRoundTrip decides }
+function EncodeStreamed(const jpeg: TBytes; var j: TJpeg; threads: Integer; model: TModelKind;
+                        out jobs: TBandJobs): Boolean;
+var views: array of TJpeg; th: array of TBandThread; sr: TScanReader; nb, b, done, w: Integer;
+begin
+  Result := False;
+  jobs := nil;
+  if not ScanStreamable(j) then Exit;
+  nb := BandCount(j);
+  w := Max(1, threads);
+  views := nil; th := nil;
+  SetLength(views, nb); SetLength(jobs, nb); SetLength(th, nb);
+  for b := 0 to nb - 1 do begin
+    jobs[b] := Default(TBandJob);
+    jobs[b].j := @views[b]; jobs[b].view := True; jobs[b].band := b; jobs[b].encoding := True;
+    jobs[b].model := model;
+    th[b] := nil;
+  end;
+  ScanReadBegin(sr);
+  done := 0;
+  try
+    for b := 0 to nb - 1 do begin
+      { up to w bands read and not yet coded }
+      while b - done >= w do begin
+        if th[done] <> nil then begin th[done].Join; th[done].Free; th[done] := nil; end;
+        views[done] := Default(TJpeg);
+        if not jobs[done].ok then Exit;
+        Inc(done);
+      end;
+      BandView(j, SizeInt(j.mcusy) * b div nb, SizeInt(j.mcusy) * (b + 1) div nb, views[b]);
+      if not ScanReadBand(sr, jpeg, j, views[b], b = nb - 1) then Exit;
+      if w > 1 then th[b] := NewBandThread(@jobs[b]);
+      if th[b] <> nil then th[b].Start else RunBand(jobs[b]);
+    end;
+    while done < nb do begin
+      if th[done] <> nil then begin th[done].Join; th[done].Free; th[done] := nil; end;
+      views[done] := Default(TJpeg);
+      if not jobs[done].ok then Exit;
+      Inc(done);
+    end;
+    Result := True;
+  finally
+    { never left running on views about to be freed }
+    for b := 0 to nb - 1 do
+      if th[b] <> nil then begin th[b].Join; th[b].Free; end;
+    if not Result then jobs := nil;
+  end;
+end;
+
 function CompressAt(const jpeg: TBytes; out stream: TBytes; verify: Boolean; threads: Integer;
                     model: TModelKind; depth: Integer; huffOnly: Boolean = False): TCodecResult;
 var j, sj, hj: TJpeg; parts: array of TPart; k, len, p, from, nextFF: SizeInt; n, i, c: Integer;
-    sub, ps, host, hs, hostHead, ownJ: TBytes; ok, fit, needOwn: Boolean; whole, withParts, without: Int64;
-    quirks: TQuirks; helper: THeadThread;
+    sub, ps, host, hs, hostHead, ownJ: TBytes; ok, fit, needOwn, streamed: Boolean; whole, withParts, without: Int64;
+    quirks: TQuirks; helper: THeadThread; sjobs: TBandJobs;
+
+  { the stream of j's bands with head (the file's own when nil), as
+    CompressJpeg makes it; streamed: from sjobs, already coded }
+  function Bands(const head: TBytes; check: Boolean; out s: TBytes): TCodecResult;
+  var hd: TBytes;
+  begin
+    if not streamed then Exit(CompressJpeg(jpeg, j, s, check, threads, model, head, not huffOnly));
+    if Length(head) > 0 then hd := head else hd := HeadBytes(j);
+    if not Build(hd, sjobs, s) then Exit(CodecFail(ceNoRoundTrip));
+    Result := VerifyStream(jpeg, s, check, threads);
+  end;
+
+  { the host's header stream, when its scan is the file's (the parts are in
+    segments and after the EOI): its raw bytes and the file's padding bits,
+    what VerifyRoundTripFrom gives }
+  function StreamedHostHead(const host: TBytes; out head: TBytes): Boolean;
+  begin
+    head := nil;
+    Result := ParseSkipping(host, hj).Ok and (Length(hj.scans) = 1) and
+              (hj.scans[0].cut = j.scans[0].cut) and (hj.scans[0].dataStart = j.scans[0].dataStart) and
+              (hj.scans[0].dataEnd = j.scans[0].dataEnd) and (hj.eoi <= Length(host)) and
+              CompareMem(@host[hj.scans[0].dataStart], @jpeg[j.scans[0].dataStart],
+                         j.scans[0].dataEnd - j.scans[0].dataStart);
+    if not Result then Exit;
+    hj.scans[0].padbit := j.scans[0].padbit;
+    head := HeadBytes(hj);
+  end;
+
 begin
   stream := nil;
   { huffOnly (the zpaq-std plugin's pjax): Huffman JPEGs and parts of one
@@ -1360,7 +1442,19 @@ begin
     and, with none, the stream itself }
   Result := CodecFail(ceOk);
   StageEnter(stParse);
-  Result.jpeg := VerifyRoundTrip(jpeg, j);
+  { version 7's bands read from the file and coded a band at a time, when
+    the JPEG lets them (EncodeStreamed); else the whole, decoded at once }
+  streamed := False; sjobs := nil;
+  if (model = mkV7) and not huffOnly and ParseSkipping(jpeg, j).Ok and ScanStreamable(j) then begin
+    StageEnter(stEncode);
+    streamed := EncodeStreamed(jpeg, j, threads, model, sjobs);
+    StageEnter(stParse);
+  end;
+  if streamed then Result.jpeg := Default(TJpegResult)
+  else begin
+    j := Default(TJpeg);
+    Result.jpeg := VerifyRoundTrip(jpeg, j);
+  end;
   StageEnter(stEncode);
   if not Result.jpeg.Ok then begin Result.err := ceJpeg; Exit; end;
   { pjax's ZPAQL knows the DRI's quirk, not the correction bits' }
@@ -1381,8 +1475,7 @@ begin
     end;
     ok := False;
     if (jpeg[k] = $FF) and (jpeg[k + 1] = $D8) and (jpeg[k + 2] = $FF) and
-       Decompose(Copy(jpeg, k, Length(jpeg) - k), sj).Ok then begin
-      len := sj.eoi;
+       JpegLength(jpeg, k, len, sj) then begin
       fit := not huffOnly or not (sj.arithmetic or sj.lossless);
       sj := Default(TJpeg);
       { wholly inside the host's segments or wholly after its end }
@@ -1436,7 +1529,10 @@ begin
       SetLength(host, p);
       { a host PJA does not take as the file (a part that was not where it
         seemed) leaves the file whole }
-      if VerifyRoundTripFrom(host, j, jpeg, hj).Ok and SameQuirks(QuirkScans(hj), quirks) then hostHead := HeadBytes(hj)
+      if streamed then begin
+        if not StreamedHostHead(host, hostHead) then n := 0;
+      end else if VerifyRoundTripFrom(host, j, jpeg, hj).Ok and SameQuirks(QuirkScans(hj), quirks) then
+        hostHead := HeadBytes(hj)
       else n := 0;
       hj := Default(TJpeg);
       host := nil;
@@ -1468,11 +1564,12 @@ begin
   end;
   { with no parts, the file's own header stream, when it was made above:
     the same bytes CompressJpeg would make }
-  if (n = 0) and NoQuirks(quirks) then Exit(CompressJpeg(jpeg, j, stream, verify, threads, model, ownJ, not huffOnly));
+  if (n = 0) and NoQuirks(quirks) then Exit(Bands(ownJ, verify, stream));
   { the host's stream: its header stream and the bands, coded once from the
     file, whose bands they are; the file's own with no parts }
-  if n > 0 then Result := CompressJpeg(jpeg, j, hs, False, threads, model, hostHead, not huffOnly)
-  else Result := CompressJpeg(jpeg, j, hs, False, threads, model, ownJ, not huffOnly);
+  if n > 0 then Result := Bands(hostHead, False, hs)
+  else Result := Bands(ownJ, False, hs);
+  sjobs := nil;
   if not Result.Ok then Exit;
   len := 6 + PART_ENTRY * n + Length(hs);
   for i := 0 to n - 1 do Inc(len, Length(parts[i].stream));

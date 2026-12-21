@@ -359,6 +359,9 @@ typedef struct {
      start at unit u from the state above (as an answer 1 left it) */
   intptr_t stopAt, resume;
   hdtab_t fast[4];                               /* scratch, in the caller's record (see hencscan_t) */
+  /* in: stopUnit > 0, stop (answer 1) at the start of unit stopUnit
+     (pjajpeg's TScanReader: a scan read a band at a time) */
+  intptr_t stopUnit;
 } hdecscan_t;
 
 typedef struct { const uint8_t *d; intptr_t len, pos; uint64_t acc; int nbits, stopped; } hr_t;
@@ -647,6 +650,7 @@ intptr_t pjasys_huffdec(hdecscan_t *S) {
     /* where pjajpeg goes on if this unit is not read to the end */
     r0 = r; st0 = st; padbit0 = padbit; rst0 = rst;
     for (i = 0; i < 4; i++) pred0[i] = pred[i];
+    if (S->stopUnit > 0 && u >= S->stopUnit) goto stop;
     if (S->stopAt > 0 && r.pos + 16 > S->stopAt) goto stop;
     if (S->ri > 0 && u > 0 && u % S->ri == 0) {
       pb = hr_align(&r);
