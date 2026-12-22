@@ -106,6 +106,9 @@ mkdir -p "$OUT/pu"
 $FPC -O3 -dPJA_FAST -Cg -Fu"$PAS" -Fi"$PAS" -Fu"$PAS/plugin" -Fi"$PAS/plugin" -Fo"$OUT/pc" -FU"$OUT/pu" \
   -o"$OUT/pja_plugin.so" "$PAS/plugin/pja_zpaqstd.pas" > "$OUT/fpc.log" 2>&1 || { cat "$OUT/fpc.log"; exit 1; }
 python3 "$PAS/tests/probe_plugin.py" "$OUT/pja_plugin.so" "$PJA/tests/j2k" "$PJA/tests/jpg" "$PJA/tests/jls"
+# and from threads that end, as zpaq-std's do: the memory stays flat
+python3 "$PAS/tests/check_plugin_threads.py" "$OUT/pja_plugin.so" "$PJA/tests/jpg/baseline_color.jpg" \
+  "$PJA/tests/jls/color16_line_near3.jls" "$PJA/tests/j2k/gray_12bit.jp2"
 # the version 7 codecs: pja7 (gray and 4:2:0, chroma against the luma, Cr
 # against Cb), pjax7 (a DNL, 12 bits); each also as its z
 rm -rf "$OUT/zpaql7"; mkdir -p "$OUT/zpaql7"
