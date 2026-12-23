@@ -105,7 +105,7 @@ procedure ReleaseThreadModels;
   threadvars (as ReleaseThreadModels) into a few kept for the next call on
   any thread, which UnparkThreadModels gives to its thread; the ones past
   those few are freed. Models from another thread make the same streams as
-  fresh ones (RawDirty travels with them). }
+  fresh ones. }
 procedure ParkThreadModels;
 procedure UnparkThreadModels;
 { libpja's JPEGs without tables of their own (pjafilter.c): the tables the
@@ -649,10 +649,12 @@ end;
 {$pop}
 
 threadvar
-  { The raw model's tables, kept for the next file in this thread: the
-    order-2 one has 4M counters (16 MB), and a JPEG's raw bytes touch a few
+  { The raw model's tables, this thread's only while it codes raw bytes
+    (RawTake, RawGive), a few milliseconds of a photo's seconds: the order-2
+    one has 4M counters (16 MB), and a JPEG's raw bytes touch a few
     thousand of them. After each use, only the counters it touched are put
-    back as new (RawReset; from RAW_RESET_WHOLE bytes on, all of them);
+    back as new (RawReset; from RAW_RESET_WHOLE bytes on, all of them), and
+    the tables go to a shelf for the next use in any thread;
     RawDirty says a use did not finish, and then all
     of them are. The same tables as freshly allocated ones, so the same
     streams. }
@@ -663,6 +665,51 @@ const
   { from this many raw bytes on, RawReset refills the tables instead of
     walking the bytes again }
   RAW_RESET_WHOLE = 65536;
+
+  { the sets of tables on the shelf at most, 16 MB each }
+  MAX_RAW_KEPT = 4;
+
+var
+  RawLock: TRTLCriticalSection;
+  RawKept: array[0..MAX_RAW_KEPT - 1] of record o0, o1, o2: TBits; end;
+  RawKeptCount: Integer;
+
+{ tables for this thread, every counter new }
+procedure RawTake;
+begin
+  if Length(RawO2) = 0 then begin
+    EnterCriticalSection(RawLock);
+    if RawKeptCount > 0 then begin
+      Dec(RawKeptCount);
+      with RawKept[RawKeptCount] do begin
+        RawO0 := o0; RawO1 := o1; RawO2 := o2;
+        o0 := nil; o1 := nil; o2 := nil;
+      end;
+      RawDirty := False;
+    end;
+    LeaveCriticalSection(RawLock);
+  end;
+  if (Length(RawO2) <> 1 shl O2_BITS) or RawDirty then begin
+    NewBits(RawO0, 256); NewBits(RawO1, 256 * 256); NewBits(RawO2, 1 shl O2_BITS);
+  end;
+  RawDirty := True;
+end;
+
+{ a use that finished, its counters put back: the tables to the shelf, or
+  freed when it is full }
+procedure RawGive;
+begin
+  RawDirty := False;
+  EnterCriticalSection(RawLock);
+  if RawKeptCount < MAX_RAW_KEPT then begin
+    with RawKept[RawKeptCount] do begin
+      o0 := RawO0; o1 := RawO1; o2 := RawO2;
+    end;
+    Inc(RawKeptCount);
+  end;
+  LeaveCriticalSection(RawLock);
+  RawO0 := nil; RawO1 := nil; RawO2 := nil;
+end;
 
 procedure RawReset(const raw: TBytes; len: SizeInt);
 var e: TAdaptiveBit; i, b, node, c1, c2: SizeInt; h: Cardinal; o0, o1, o2: TBits;
@@ -753,10 +800,7 @@ begin
   if (len < 0) or (len > maxLen) then Exit(False);
   SetLength(rp.raw, len);
   rp.len := len; rp.decoded := 0;
-  if (Length(RawO2) <> 1 shl O2_BITS) or RawDirty then begin
-    NewBits(RawO0, 256); NewBits(RawO1, 256 * 256); NewBits(RawO2, 1 shl O2_BITS);
-  end;
-  RawDirty := True;
+  RawTake;
   for s := 0 to 7 do for i := 0 to 3 do rp.state.w[s, i] := 65536 div 4;
   rp.state.c1 := 0; rp.state.c2 := 0;
   Result := True;
@@ -775,7 +819,7 @@ begin
   RawPieceMore(cd, rp, rp.len);
   { the pieces leave the counters as they are: all of them back now }
   if rp.len > 0 then RawReset(rp.raw, rp.len);
-  RawDirty := False;
+  RawGive;
 end;
 
 function CodeRawBytes(var cd: TCoder; var raw: TBytes; maxLen: SizeInt): Boolean;
@@ -786,10 +830,7 @@ begin
   len := cd.Direct(Cardinal(Length(raw)), 32);
   if (len < 0) or (len > maxLen) then Exit(False);
   if not cd.encoding then SetLength(raw, len);
-  if (Length(RawO2) <> 1 shl O2_BITS) or RawDirty then begin
-    NewBits(RawO0, 256); NewBits(RawO1, 256 * 256); NewBits(RawO2, 1 shl O2_BITS);
-  end;
-  RawDirty := True;
+  RawTake;
   o0 := RawO0; o1 := RawO1; o2 := RawO2;
   if (RawCode <> nil) {$ifdef PJA_COSTS}and not CollectCosts{$endif} then begin
     if len > 0 then begin
@@ -798,7 +839,7 @@ begin
       { the C walks the counters back only below RAW_RESET_WHOLE bytes }
       if len >= RAW_RESET_WHOLE then RawReset(raw, len);
     end;
-    RawDirty := False;
+    RawGive;
     Exit(True);
   end;
   mx.Init(4, 8);
@@ -824,7 +865,7 @@ begin
     c2 := c1; c1 := node - 256;
   end;
   RawReset(raw, len);
-  RawDirty := False;
+  RawGive;
   Result := True;
 end;
 
@@ -1552,14 +1593,12 @@ end;
 type
   { one thread's models, parked }
   TParkedModels = record
-    o0, o1, o2: TBits;
-    dirty: Boolean;
     luma, chroma: TCoefModel;
   end;
   PParkedModels = ^TParkedModels;
 
 const
-  { the sets kept, about 18 MB each }
+  { the sets kept, about 2 MB each }
   MAX_PARKED = 4;
 
 var
@@ -1571,10 +1610,8 @@ procedure ParkThreadModels;
 var m: PParkedModels;
 begin
   m := nil;
-  if Length(RawO2) + Length(PoolLuma.nz2) + Length(PoolChroma.nz2) > 0 then begin
+  if Length(PoolLuma.nz2) + Length(PoolChroma.nz2) > 0 then begin
     New(m);
-    m^.o0 := RawO0; m^.o1 := RawO1; m^.o2 := RawO2;
-    m^.dirty := RawDirty;
     m^.luma := PoolLuma; m^.chroma := PoolChroma;
   end;
   ReleaseThreadModels;
@@ -1600,8 +1637,6 @@ begin
   end;
   LeaveCriticalSection(ParkLock);
   if m = nil then Exit;
-  RawO0 := m^.o0; RawO1 := m^.o1; RawO2 := m^.o2;
-  RawDirty := m^.dirty;
   PoolLuma := m^.luma; PoolChroma := m^.chroma;
   Dispose(m);
 end;
@@ -2378,6 +2413,7 @@ initialization
   InitUnzig;
   InitBlendWeights;
   InitCriticalSection(ParkLock);
+  InitCriticalSection(RawLock);
 
 finalization
   while ParkedCount > 0 do begin
@@ -2385,4 +2421,9 @@ finalization
     Dispose(Parked[ParkedCount]);
   end;
   DoneCriticalSection(ParkLock);
+  while RawKeptCount > 0 do begin
+    Dec(RawKeptCount);
+    with RawKept[RawKeptCount] do begin o0 := nil; o1 := nil; o2 := nil; end;
+  end;
+  DoneCriticalSection(RawLock);
 end.

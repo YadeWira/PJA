@@ -171,6 +171,16 @@ function CompressVerified(const jpeg: TBytes; var j: TJpeg; out stream: TBytes; 
   its EOI in them. False: not such a JPEG, nothing written; the caller
   takes the other road }
 function CompressVerifiedBands(const jpeg: TBytes; size: SizeInt; out stream: TBytes; threads: Integer = 1): Boolean;
+{ VerifyRoundTrip a band at a time, for the same JPEGs: j without its
+  coefficients. False: not such a JPEG, or not its bytes: VerifyRoundTrip
+  decides }
+function VerifyBands(const jpeg: TBytes; out j: TJpeg): Boolean;
+var
+  { a host with a call for each of its threads (the zpaq-std plugin): the
+    threads one file gets change as other calls start and end, so the files
+    coded a band at a time ask again before each band, in place of the
+    number they were given. nil: that number. The bytes do not depend on it }
+  LiveThreads: function: Integer = nil;
 { What the zpaq-std plugin's pjax codec writes: version 5 or 6 for a
   Huffman JPEG (8 or 12 bits, DNL, quirks), its parts version 5 and Huffman
   too, nothing as bytes: what pjax's ZPAQL decodes. }
@@ -1016,6 +1026,7 @@ begin
   next := 0;
   try
     for e := 0 to nb - 1 do begin
+      if LiveThreads <> nil then w := Max(1, LiveThreads());
       { up to w bands decoding (or decoded, waiting their turn) at a time }
       while (next < nb) and (next - e < w) do begin
         BandView(h.j, SizeInt(h.j.mcusy) * next div nb, SizeInt(h.j.mcusy) * (next + 1) div nb, views[next]);
@@ -1375,6 +1386,7 @@ begin
   done := 0;
   try
     for b := 0 to nb - 1 do begin
+      if LiveThreads <> nil then w := Max(1, LiveThreads());
       { up to w bands read and not yet coded }
       while b - done >= w do begin
         if th[done] <> nil then begin th[done].Join; th[done].Free; th[done] := nil; end;
@@ -1400,6 +1412,21 @@ begin
       if th[b] <> nil then begin th[b].Join; th[b].Free; end;
     if not Result then jobs := nil;
   end;
+end;
+
+function VerifyBands(const jpeg: TBytes; out j: TJpeg): Boolean;
+var sr: TScanReader; view: TJpeg; nb, b: Integer;
+begin
+  Result := False;
+  if not ParseSkipping(jpeg, j).Ok or not ScanStreamable(j) then Exit;
+  nb := BandCount(j);
+  ScanReadBegin(sr);
+  for b := 0 to nb - 1 do begin
+    view := Default(TJpeg);
+    BandView(j, SizeInt(j.mcusy) * b div nb, SizeInt(j.mcusy) * (b + 1) div nb, view);
+    if not ScanReadBand(sr, jpeg, j, view, b = nb - 1) then Exit;
+  end;
+  Result := True;
 end;
 
 function CompressVerifiedBands(const jpeg: TBytes; size: SizeInt; out stream: TBytes; threads: Integer): Boolean;

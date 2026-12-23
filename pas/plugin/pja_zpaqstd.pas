@@ -135,15 +135,27 @@ var
   Running: LongInt = 0;
 
 { a call starts: the threads its file's bands get; Leave when it ends.
-  The models' tables (about 18 MB: the raw bytes' order-2 one is 16) are
-  threadvars, and zpaq-std's threads come and go: nothing frees a foreign
-  thread's when it ends. So a call takes them from pjamodel's shelf and
-  puts them back (as pjaembed does), and so do the queries and detect() }
+  The models' tables (about 2 MB; the raw bytes' 16 MB ones have a shelf
+  of their own, pjamodel.RawTake) are threadvars, and zpaq-std's threads
+  come and go: nothing frees a foreign thread's when it ends. So a call
+  takes them from pjamodel's shelf and puts them back (as pjaembed does),
+  and so do the queries and detect() }
 function Enter: Integer;
 var k: LongInt;
 begin
   UnparkThreadModels;
   k := InterLockedIncrement(Running);
+  if k < 1 then k := 1;
+  Result := ThreadsGiven div k;
+  if Result < 1 then Result := 1;
+end;
+
+{ pjacodec.LiveThreads: Enter's number for a call already running. The first
+  of a batch starts alone and would keep every thread to itself }
+function ThreadsNow: Integer;
+var k: LongInt;
+begin
+  k := Running;
   if k < 1 then k := 1;
   Result := ThreadsGiven div k;
   if Result < 1 then Result := 1;
@@ -677,7 +689,8 @@ begin
         v := Default(TVerdict);
         v.size := n; v.hash := h; v.used := True;
         d := Bytes(src, n);
-        v.rt := (d[0] = $FF) and (d[1] = $D8) and not IsJls(d) and VerifyRoundTrip(d, j).Ok;
+        v.rt := (d[0] = $FF) and (d[1] = $D8) and not IsJls(d) and
+                (VerifyBands(d, j) or VerifyRoundTrip(d, j).Ok);
         if v.rt then begin
           { pja: 8-bit DCT with its height in the frame and its restarts
             where its DRI says: the ZPAQL decoder is frozen as v0.0.1 left
@@ -1365,6 +1378,7 @@ begin
 end;
 
 begin
+  LiveThreads := @ThreadsNow;
   IsMultiThread := True;
   InitCriticalSection(VerdictLock);
   InfoPjk := 'name=' + PJK_NAME + #10 +
