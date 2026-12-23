@@ -10,15 +10,18 @@ calls.
 Each file goes to every codec that takes it (detect), and each of the
 plugin's calls is measured alone: detect, compress, query and decompress,
 10 rounds of 4 new threads each. Exit code 1 where one grows by more than
-32 MB from the 2nd round to the 10th, or a file does not come back. Linux
-(/proc)."""
+32 MB from the 2nd round to the 10th, three times in a row, or a file does
+not come back. Three times: the plugin keeps a set of tables for each call
+that ran at the same time as others, 4 at most here (72 MB), and on a busy
+machine they may first do so in a late round. That happens once; a leak
+grows every time. Linux (/proc)."""
 import ctypes as C, itertools, os, sys, threading
 
 BOUND = C.CFUNCTYPE(C.c_size_t, C.c_size_t, C.c_int)
 COMP = C.CFUNCTYPE(C.c_longlong, C.c_void_p, C.c_size_t, C.c_void_p, C.c_size_t, C.c_int)
 QUERY = C.CFUNCTYPE(C.c_longlong, C.c_int, C.c_void_p, C.c_size_t)
 DATA = C.CFUNCTYPE(C.c_void_p, C.c_int, C.POINTER(C.c_size_t))
-ROUNDS, THREADS, LIMIT = 10, 4, 32
+ROUNDS, THREADS, LIMIT, TRIES = 10, 4, 32, 3
 
 
 class Codec(C.Structure):
@@ -57,26 +60,31 @@ count = itertools.count(1)
 def rounds(what, call):
     """call() -> True where it did what it must; each on a thread of its own"""
     global fails
-    bad, marks = [], []
+    bad, calls = [], 0
 
     def one():
         if not call():
             bad.append(1)
 
-    for _ in range(ROUNDS):
-        ts = [threading.Thread(target=one) for _ in range(THREADS)]
-        for t in ts:
-            t.start()
-        for t in ts:
-            t.join()
-        marks.append(rss_mb())
-    grew = marks[-1] - marks[1]
+    for _ in range(TRIES):
+        marks = []
+        for _ in range(ROUNDS):
+            ts = [threading.Thread(target=one) for _ in range(THREADS)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            marks.append(rss_mb())
+            calls += THREADS
+        grew = marks[-1] - marks[1]
+        if grew <= LIMIT:
+            break
     if bad:
         fails += 1
-        print('FAIL: %s: %d of %d calls' % (what, len(bad), ROUNDS * THREADS))
+        print('FAIL: %s: %d of %d calls' % (what, len(bad), calls))
     if grew > LIMIT:
         fails += 1
-        print('FAIL: %s: the memory grew %d MB in %d rounds of %d new threads' % (what, grew, ROUNDS - 2, THREADS))
+        print('FAIL: %s: the memory grew %d MB in %d rounds of %d new threads, and as much before' % (what, grew, ROUNDS - 2, THREADS))
     return grew
 
 
