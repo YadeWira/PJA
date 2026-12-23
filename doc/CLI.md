@@ -251,7 +251,7 @@ every platform.
 pja 0.9.0
 commit: 1482334
 built: 2026/11/05
-fpc: 3.2.2
+fpc: 3.2.4
 c_compiler: gcc 14.2.0
 target: x86_64-linux
 system: Linux 6.12.115 x86_64
