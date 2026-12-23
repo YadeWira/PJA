@@ -41,20 +41,18 @@ case "$CC $* $($CC -dumpmachine 2>/dev/null)" in
   *-m32*|*i686*|*i386*|*i586*) FLAGS="$FLAGS -fno-pic -march=i686" ;;
 esac
 mkdir -p "$OUT"
-# shellcheck disable=SC2086
-$CC $FLAGS "$@" -c "$HERE/pjav7c.c" -o "$OUT/pjav7c.o"
-# shellcheck disable=SC2086
-$CC $FLAGS "$@" -c "$HERE/pjasysc.c" -o "$OUT/pjasysc.o"
 # pBLAKE3's chunks (b3chunks.c, as its v0.2.0 tag has it): B3_PLAIN is its PJA_V7_PLAIN
 B3=""; case "$*" in *PJA_V7_PLAIN*) B3="-DB3_PLAIN" ;; esac
-$CC $FLAGS "$@" $B3 -c "$HERE/b3chunks.c" -o "$OUT/b3chunks.o"
-# shellcheck disable=SC2086
-$CC $FLAGS "$@" -c "$HERE/pjaj2kt1.c" -o "$OUT/pjaj2kt1.o"
-# shellcheck disable=SC2086
-$CC $FLAGS "$@" -c "$HERE/pjaj2kmc.c" -o "$OUT/pjaj2kmc.o"
-# shellcheck disable=SC2086
-$CC $FLAGS "$@" -c "$HERE/pjaj2kpm.c" -o "$OUT/pjaj2kpm.o"
-# shellcheck disable=SC2086
-$CC $FLAGS "$@" -c "$HERE/pjaj2kht.c" -o "$OUT/pjaj2kht.o"
-# shellcheck disable=SC2086
-$CC $FLAGS "$@" -c "$HERE/pjaj2khm.c" -o "$OUT/pjaj2khm.o"
+# the eight at the same time (pjav7c.c alone takes most of it); any that
+# does not compile fails the script
+pids=""
+for f in pjav7c pjasysc b3chunks pjaj2kt1 pjaj2kmc pjaj2kpm pjaj2kht pjaj2khm; do
+  extra=""; [ "$f" != b3chunks ] || extra=$B3
+  rm -f "$OUT/$f.o"
+  # shellcheck disable=SC2086
+  $CC $FLAGS "$@" $extra -c "$HERE/$f.c" -o "$OUT/$f.o" &
+  pids="$pids $!"
+done
+bad=0
+for p in $pids; do wait "$p" || bad=1; done
+exit $bad

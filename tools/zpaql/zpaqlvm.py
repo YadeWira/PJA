@@ -7,8 +7,13 @@
 Runs the config's PCOMP section on every byte of <segment>, then once more
 with 2^32-1 (the end), and writes what OUT produced. $1..$9 in the config
 take the given numbers (zpaq-std passes log2 of the segment and of the
-original size, rounded up). Also usable as a module (assemble, run)."""
-import sys
+original size, rounded up). Also usable as a module (assemble, run).
+
+run_config and run_segments run zpaqlvm.c, the same interpreter in C, built
+with $CC (cc) the first time a process needs it; ZPAQLVM=python, or no C
+compiler, runs the class VM below, the reference: some hundred times slower.
+test_zpaqlvm.py checks one against the other."""
+import atexit, ctypes, os, shlex, shutil, subprocess, sys, tempfile
 
 OPCODES = [
 "error","a++",  "a--",  "a!",   "a=0",  "",     "",     "a=r",
@@ -329,6 +334,89 @@ def _swapm_factory(vm):
     return swapm
 
 
+class CState(ctypes.Structure):
+    """zpaqlvm.c's vm_t"""
+    _fields_ = [('code', ctypes.c_void_p), ('size', ctypes.c_uint64), ('h', ctypes.POINTER(ctypes.c_uint32)),
+                ('m', ctypes.POINTER(ctypes.c_uint8)), ('hmask', ctypes.c_uint32), ('mmask', ctypes.c_uint32),
+                ('r', ctypes.c_uint32 * 256), ('a', ctypes.c_uint32), ('b', ctypes.c_uint32), ('c', ctypes.c_uint32),
+                ('d', ctypes.c_uint32), ('f', ctypes.c_uint32), ('out', ctypes.c_void_p), ('nout', ctypes.c_uint64),
+                ('cap', ctypes.c_uint64), ('steps', ctypes.c_uint64), ('pc', ctypes.c_uint64)]
+
+
+_clib = None
+
+
+def clib():
+    """zpaqlvm.c as a library; None where the Python one is to run."""
+    global _clib
+    if _clib is None:
+        _clib = False
+        if os.environ.get('ZPAQLVM') == 'python':
+            return None
+        tmp = tempfile.mkdtemp(prefix='zpaqlvm')
+        atexit.register(shutil.rmtree, tmp, True)
+        so = os.path.join(tmp, 'zpaqlvm.so')
+        src = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'zpaqlvm.c')
+        try:
+            subprocess.run(shlex.split(os.environ.get('CC') or 'cc') + ['-O2', '-shared', '-fPIC', '-o', so, src],
+                           check=True, stderr=subprocess.PIPE)
+            lib = ctypes.CDLL(so)
+        except (OSError, subprocess.CalledProcessError) as e:
+            print('zpaqlvm.c not built, the slow Python interpreter instead: %s %s' % (
+                e, (getattr(e, 'stderr', None) or b'').decode(errors='replace')), file=sys.stderr)
+            return None
+        lib.vm_new.restype = ctypes.POINTER(CState)
+        lib.vm_new.argtypes = [ctypes.c_char_p, ctypes.c_uint64, ctypes.c_int, ctypes.c_int]
+        lib.vm_free.argtypes = [ctypes.POINTER(CState)]
+        lib.vm_segment.argtypes = [ctypes.POINTER(CState), ctypes.c_char_p, ctypes.c_uint64]
+        _clib = lib
+    return _clib or None
+
+
+class CVM:
+    """VM's machine in C: segment() for VM's run() on each byte and M32."""
+
+    def __init__(self, code, ph, pm):
+        self.lib = clib()
+        self.code = bytes(code)     # vm_t points at it
+        self.p = self.lib.vm_new(self.code, len(self.code), ph, pm)
+        if not self.p:
+            raise MemoryError('H of 2^%d words, M of 2^%d bytes' % (ph, pm))
+
+    def __del__(self):
+        if getattr(self, 'p', None):
+            self.lib.vm_free(self.p)
+            self.p = None
+
+    def segment(self, data):
+        res = self.lib.vm_segment(self.p, bytes(data), len(data))
+        if res:
+            s = self.p.contents
+            raise RuntimeError(('', 'ZPAQL error instruction at %d', 'bad opcode at %d',
+                                'off the program at %d', 'no memory for the output at %d')[res]
+                               % (s.pc - (res in (1, 2))))
+
+    @property
+    def out(self):
+        s = self.p.contents
+        return ctypes.string_at(s.out, s.nout) if s.nout else b''
+
+    @property
+    def steps(self):
+        return self.p.contents.steps
+
+
+class PyVM(VM):
+    def __init__(self, code, ph, pm):
+        VM.__init__(self, code, ph, pm)
+        self._swapm = _swapm_factory(self)
+
+    def segment(self, data):
+        for byte in data:
+            self.run(byte)
+        self.run(M32)
+
+
 def run_config(text, segment, args, max_ph=None):
     """max_ph caps H for tests: a program that never reaches past 2^max_ph
     words runs the same in less memory."""
@@ -342,15 +430,14 @@ def run_segments(text, segments, args, max_ph=None):
     ph, pm, code = parse_config(text, args)
     if max_ph is not None:
         ph = min(ph, max_ph)
-    vm = VM(code, ph, pm)
-    vm._swapm = _swapm_factory(vm)
+    vm = (CVM if clib() else PyVM)(code, ph, pm)
     outs = []
+    n = 0
     for segment in segments:
-        n = len(vm.out)
-        for byte in segment:
-            vm.run(byte)
-        vm.run(M32)
-        outs.append(bytes(vm.out[n:]))
+        vm.segment(segment)
+        out = bytes(vm.out)
+        outs.append(out[n:])
+        n = len(out)
     return outs, vm.steps, len(code)
 
 

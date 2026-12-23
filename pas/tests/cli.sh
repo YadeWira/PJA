@@ -309,9 +309,12 @@ if hold:
 def pre():
     signal.signal(sig, signal.SIG_IGN if ignore else signal.SIG_DFL)
 p = subprocess.Popen(cmd, preexec_fn=pre)
-def state(pid):
-    try: return open('/proc/%d/stat' % pid).read().rsplit(')', 1)[1].split()[0]
-    except (OSError, IndexError): return ''
+def held(pid):   # one of its threads stopped: the fsync has its own
+    for f in glob.glob('/proc/%d/task/*/stat' % pid):
+        try:
+            if open(f).read().rsplit(')', 1)[1].split()[0] == 't': return True
+        except (OSError, IndexError): pass
+    return False
 # a temporary there (polled, not a fixed delay: the load only makes it later)
 seen, t0 = False, time.time()
 while time.time() - t0 < 120 and p.poll() is None:
@@ -324,8 +327,9 @@ if hold and seen and p.poll() is None:
     # five reads in a row, 20 ms apart (its other stops last microseconds)
     run, t1 = 0, time.time()
     while run < 5 and time.time() - t1 < 60 and p.poll() is None:
-        run = run + 1 if state(target) == 't' else 0
+        run = run + 1 if held(target) else 0
         time.sleep(0.02)
+    if run < 5: sys.exit('the held write was not seen')
 if p.poll() is None: os.kill(target, sig)
 rc = p.wait()
 rc = 128 - rc if rc < 0 else rc

@@ -53,6 +53,8 @@ begin
       Result := CV_FAILURE;
       if v < flips then what := Format('%s: %s  %s bit %d', [e.ClassName, e.Message, names[k], v])
       else what := Format('%s: %s  %s truncated to %d', [e.ClassName, e.Message, names[k], v - flips]);
+      { where it was raised: a failure that depends on the load may not come back }
+      what := what + BackTraceStrFunc(ExceptAddr);
     end;
   end;
 end;

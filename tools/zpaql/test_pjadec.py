@@ -30,9 +30,8 @@ block, as zpaq-std groups them.
 
 The segments come from pas/tests/zpaql_segments, with the $3 the plugin's
 query gives for each: the decoder runs with exactly that H (it measures its
-H and stops if it is short). Slow (the interpreter is
-Python): the suite gives it a few small samples; zpaq-std -sat, with
-libzpaq's JIT, checks every block of real files."""
+H and stops if it is short). The suite gives it a few small samples;
+zpaq-std -sat, with libzpaq's JIT, checks every block of real files."""
 import math, os, re, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)

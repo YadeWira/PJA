@@ -43,14 +43,21 @@ jobs:
           name: hash-linux-x64
           path: hash.txt
 
+  # on three machines, each every third part of it (pas/tests/parts.sh)
   linux-x64-codec-suite:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/3', '2/3', '3/3']
     steps:
       - uses: actions/checkout@v4
       - name: Install Free Pascal
         run: sudo apt-get update && sudo apt-get install -y fpc
       - name: pas/run_codec_tests.sh
+        env:
+          PJA_SHARD: ${{ matrix.shard }}
         run: pas/run_codec_tests.sh
 
   linux-x64-format-suite:
