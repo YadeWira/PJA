@@ -256,7 +256,7 @@ check "a -f s.jpg -o s.jpg: the output is the input, refused, s.jpg untouched" b
 "$PJA" a -q "$W/dup/s.jpg" -o "$W/dup/s.pja"; ln -sf s.pja "$W/dup/sl.jpg"
 check "x -f s.pja -o sl.jpg, a link to the input: refused, s.pja untouched" bash -c "
   cp '$W/dup/s.pja' '$W/dup/s.pja.ref' &&
-  ! '$PJA' x -f '$W/dup/s.pja' -o '$W/dup/sl.jpg' 2> '$W/dup/err4.txt' && grep -q 'is the input itself (a link to it)' '$W/dup/err4.txt' &&
+  ! '$PJA' x -f '$W/dup/s.pja' -o '$W/dup/sl.jpg' 2> '$W/dup/err4.txt' && grep -q 'is the input itself (another name of it)' '$W/dup/err4.txt' &&
   cmp -s '$W/dup/s.pja' '$W/dup/s.pja.ref'"
 mkdir -p "$W/many"; for i in $(seq 24); do cp "$W/pja/grayscale.pja" "$W/many/g$i.pja"; done
 check "x -th 8 of 24 files into one folder, 5 times: no job trips on another's temporary" bash -c "

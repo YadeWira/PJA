@@ -121,6 +121,31 @@ done
   || { echo "FAIL: the UTF-8 name does not come back"; exit 1; }
 echo "a.json, list and report: the name in UTF-8"
 
+echo "== -f never replaces the input, whatever name the output gives it"
+# a hard link; on Windows also a directory junction and the short 8.3 name
+# (up to 0.9.22 only the names were compared there, and the input was lost)
+S="$OUT/same"; rm -rf "$S"; mkdir -p "$S/real"
+L=a_long_enough_name.jpg
+cp tests/jpg/color_plasma.jpg "$S/real/$L"
+ln "$S/real/$L" "$S/hard.jpg"
+OTHER="$S/hard.jpg"
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*)
+  (cd "$S" && MSYS2_ARG_CONV_EXCL='*' cmd /c "mklink /J jun real") > /dev/null || { echo "FAIL: no junction made"; exit 1; }
+  OTHER="$OTHER $S/jun/$L"
+  # a volume may give no short names: then it is the long one again
+  SHORT=$(cygpath -d "$S/real/$L" | sed 's/.*\\//')
+  [ "$SHORT" = "$L" ] && echo "no 8.3 names on this volume: not tried" || OTHER="$OTHER $S/real/$SHORT" ;;
+esac
+for o in $OTHER; do
+  if "$OUT/pja$EXE" a -q -f "$S/real/$L" -o "$o" 2> "$S/err.txt"; then echo "FAIL: $o: the input was replaced"; exit 1; fi
+  grep -q 'is the input itself' "$S/err.txt" || { cat "$S/err.txt"; echo "FAIL: $o: another error"; exit 1; }
+  cmp -s tests/jpg/color_plasma.jpg "$S/real/$L" || { echo "FAIL: $o: the input changed"; exit 1; }
+  echo "$(basename "$(dirname "$o")")/$(basename "$o"): refused, the input untouched"
+done
+# another file with the same bytes is not the input
+cp "$S/real/$L" "$S/other.jpg"
+"$OUT/pja$EXE" a -q -f "$S/real/$L" -o "$S/other.jpg" || { echo "FAIL: a file apart was refused"; exit 1; }
+
 echo "== the streams"
 "$OUT/dump_streams$EXE" tests/jpg "$OUT/st"
 "$OUT/dump_streams$EXE" tests/jls "$OUT/st"

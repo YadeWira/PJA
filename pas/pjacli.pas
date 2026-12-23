@@ -528,16 +528,35 @@ begin
   Result.Sorted := True;
 end;
 
-{ Whether a and b are one file (Unix: the same device and inode, through
-  links), when both are there; Windows: only the names (PathKey) }
+{ Whether a and b are one file, when both are there, whatever names lead to
+  it: a link, or on Windows also a directory junction or a short 8.3 name.
+  Unix: the same device and inode; Windows: the same volume and file index
+  (an index of 0, from a file system that has none, says nothing) }
 function SameFileAs(const a, b: string): Boolean;
-{$ifdef UNIX} var sa, sb: Stat; {$endif}
+{$ifdef MSWINDOWS}
+  function Id(const n: string; out what: BY_HANDLE_FILE_INFORMATION): Boolean;
+  var h: THandle;
+  begin
+    { no access asked for: enough for the information, and it does not meet
+      another program's lock; BACKUP_SEMANTICS opens a directory too }
+    h := CreateFileW(PWideChar(UTF8Decode(n)), 0, FILE_SHARE_READ or FILE_SHARE_WRITE or 4 { DELETE },
+      nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0);
+    if h = INVALID_HANDLE_VALUE then Exit(False);
+    Result := GetFileInformationByHandle(h, what);
+    CloseHandle(h);
+  end;
+var ia, ib: BY_HANDLE_FILE_INFORMATION;
+{$else}
+var sa, sb: Stat;
+{$endif}
 begin
-  {$ifdef UNIX}
+  {$ifdef MSWINDOWS}
+  Result := Id(a, ia) and Id(b, ib) and (ia.dwVolumeSerialNumber = ib.dwVolumeSerialNumber) and
+            (ia.nFileIndexHigh = ib.nFileIndexHigh) and (ia.nFileIndexLow = ib.nFileIndexLow) and
+            ((ia.nFileIndexHigh <> 0) or (ia.nFileIndexLow <> 0));
+  {$else}
   Result := (fpStat(a, sa) = 0) and (fpStat(b, sb) = 0) and
             (sa.st_dev = sb.st_dev) and (sa.st_ino = sb.st_ino);
-  {$else}
-  Result := False;
   {$endif}
 end;
 
@@ -569,7 +588,7 @@ begin
       end;
     end;
     { the same file under another name: a link to the input }
-    if SameFileAs(path, jobs[k].name) then begin Fail(path + ': is the input itself (a link to it)'); Exit; end;
+    if SameFileAs(path, jobs[k].name) then begin Fail(path + ': is the input itself (another name of it)'); Exit; end;
     outKeys.AddObject(key, TObject(PtrInt(k)));
     Result := True;
   finally
