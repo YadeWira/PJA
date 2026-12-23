@@ -164,6 +164,10 @@ type
       refused }
     ht: Boolean;
     pixCbHt: TJ2kPixCbHtFn;  { kmPixEncode, kmPixDecode with ht }
+    { kmEncode, when not nil: the model's bytes so far, in all its slices,
+      and how many make the stream not worth finishing (it may come down
+      from another thread meanwhile). Asked before each code-block }
+    outN, outMax: PLongInt;
   end;
 
 const
@@ -2133,6 +2137,7 @@ var bg: TBandG; w, h, sty, npass, nseg, k, pc, i, pad, rule, br, p0, p1, npe, sp
   end;
 
 begin
+  if an and (lk.outMax <> nil) and (lk.outN^ >= lk.outMax^) then Refuse('not smaller');
   bg := bands[cbBand[cb]];
   gx := (cb - bg.base) mod bg.ncbx; gy := (cb - bg.base) div bg.ncbx;
   x0 := Max64(bg.x0, (bg.gx0 + gx) shl bg.cbw); x1 := Min64(bg.x1, (bg.gx0 + gx + 1) shl bg.cbw);
@@ -3359,9 +3364,9 @@ begin
 end;
 
 const NOLINK: TJ2kModelLink = (kind: kmNone; slice: nil; sliceEnd: nil; threads: 1; dump: nil; pixTile: nil;
-  pixCb: nil; pixEnd: nil; ht: False; pixCbHt: nil);
+  pixCb: nil; pixEnd: nil; ht: False; pixCbHt: nil; outN: nil; outMax: nil);
   HTLINK: TJ2kModelLink = (kind: kmNone; slice: nil; sliceEnd: nil; threads: 1; dump: nil; pixTile: nil;
-  pixCb: nil; pixEnd: nil; ht: True; pixCbHt: nil);
+  pixCb: nil; pixEnd: nil; ht: True; pixCbHt: nil; outN: nil; outMax: nil);
 
 function J2kBlobSiz(const blob: TBytes; out siz: TBytes): Boolean;
 var r: TBR; i: Integer; n: array[0..J2K_NSTREAMS - 1] of Int64; v: Integer;

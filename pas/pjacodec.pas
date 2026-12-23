@@ -117,9 +117,11 @@ type
     plugin) writes mode 0 only and reads mode 1 as FutureVersion. Enc gives
     the codestream data[off..off + len)'s stream, decoded and compared
     already when check (else the caller decodes it: CompressJ2k checks only
-    the stream it keeps); Dec the codestream (len bytes) back. }
+    the stream it keeps), and gives up, False, once the stream is sure to
+    be longer than outMax^ (nil: never), which may come down meanwhile; Dec
+    the codestream (len bytes) back. }
   TJ2kMode1Enc = function(const data: TBytes; off, len: Int64; threads: Integer; check: Boolean;
-    out stream: TBytes): Boolean;
+    out stream: TBytes; outMax: PLongInt): Boolean;
   { mode 2's: a stream shorter than the codestream, and the least mode 1's
     could be (pjaj2kpx.J2kMode2Encode) }
   TJ2kMode2Enc = function(const data: TBytes; off, len: Int64; threads: Integer; check: Boolean;
@@ -2343,6 +2345,7 @@ type
     (CompressJ2k) }
   TMode1Job = class(TJoinThread)
     data: TBytes; off, len: Int64; threads: Integer;
+    max1: LongInt;           { mode 2's length, once it is known }
     ok: Boolean; s: TBytes; failed: Exception;
     procedure Execute; override;
   end;
@@ -2350,7 +2353,7 @@ type
 procedure TMode1Job.Execute;
 begin
   try
-    ok := J2kMode1Enc(data, off, len, threads, False, s);
+    ok := J2kMode1Enc(data, off, len, threads, False, s, @max1);
   except
     { raised again on the caller's thread, as if it had coded there }
     ok := False; s := nil;
@@ -2375,6 +2378,7 @@ const
   2's does not come back) for one decoding instead of two. }
 procedure J2kChoose(const data: TBytes; off, len: Int64; threads: Integer; out s: TBytes; out mode: Byte);
 var c1, c2: TBytes; floor1, t1: Int64; tried1: Boolean; job: TMode1Job; t2: Integer; failed: Exception;
+  max1: LongInt;
 
   { mode m's stream gives the codestream back (--stats: the verify) }
   function Checked(m: Integer; const st: TBytes): Boolean;
@@ -2394,11 +2398,12 @@ var c1, c2: TBytes; floor1, t1: Int64; tried1: Boolean; job: TMode1Job; t2: Inte
     StageEnter(w);
   end;
 
-  { mode 1's stream, when it is shorter than the codestream }
+  { mode 1's stream, when it is shorter than the codestream; given up
+    once it is past max1 bytes }
   procedure Try1;
   begin
     tried1 := True;
-    if not (Assigned(J2kMode1Enc) and J2kMode1Enc(data, off, len, threads, False, c1) and (Length(c1) < len)) then
+    if not (Assigned(J2kMode1Enc) and J2kMode1Enc(data, off, len, threads, False, c1, @max1) and (Length(c1) < len)) then
       c1 := nil;
   end;
 
@@ -2434,16 +2439,16 @@ var c1, c2: TBytes; floor1, t1: Int64; tried1: Boolean; job: TMode1Job; t2: Inte
 
 begin
   s := nil; mode := J2K_RAW;
-  floor1 := 0; c1 := nil; c2 := nil; tried1 := False; job := nil; t2 := threads;
+  floor1 := 0; max1 := High(LongInt); c1 := nil; c2 := nil; tried1 := False; job := nil; t2 := threads;
   if J2kIsHt(data, off, len) then begin
     { HTJ2K: mode 4 (its pixels) or mode 3 (its code-blocks' values), the
       smaller, each decoded and compared as it is made; mode 3 not coded
       when mode 4's stream is no longer than the least mode 3's could be;
       modes 1 and 2 do not take it }
     if Assigned(J2kMode4Enc) and J2kMode4Enc(data, off, len, threads, True, c2, floor1) and
-       (Length(c2) < len) then begin s := c2; mode := J2K_HTPIXELS; end;
+       (Length(c2) < len) then begin s := c2; mode := J2K_HTPIXELS; max1 := Length(c2); end;
     if Assigned(J2kMode3Enc) and ((mode = J2K_RAW) or (Length(s) > floor1)) and
-       J2kMode3Enc(data, off, len, threads, True, c1) and (Length(c1) < len) and
+       J2kMode3Enc(data, off, len, threads, True, c1, @max1) and (Length(c1) < len) and
        ((mode = J2K_RAW) or (Length(c1) < Length(s))) then begin s := c1; mode := J2K_HT; end;
     Exit;
   end;
@@ -2457,13 +2462,18 @@ begin
     if t1 < 1 then t1 := 1;
     job := TMode1Job.Create(True);
     job.data := data; job.off := off; job.len := len; job.threads := t1;
+    job.max1 := High(LongInt);
     job.FreeOnTerminate := False;
     t2 := threads - t1;
     job.Start;
   end;
   try
     if not (Assigned(J2kMode2Enc) and J2kMode2Enc(data, off, len, t2, False, c2, floor1) and
-            (Length(c2) < len)) then begin c2 := nil; floor1 := 0; end;
+            (Length(c2) < len)) then begin c2 := nil; floor1 := 0; end
+    else if Length(c2) <= floor1 then max1 := 0
+    else max1 := Length(c2);
+    { mode 1 stops there: it could only be longer }
+    if job <> nil then job.max1 := max1;
   finally
     if job <> nil then begin
       job.Join;
@@ -2484,7 +2494,9 @@ begin
   end else if c2 <> nil then begin
     if Checked(J2K_PIXELS, c2) then begin s := c2; mode := J2K_PIXELS; end
     else begin
-      if not tried1 then Try1;
+      { mode 1 may have been given up for this one }
+      max1 := High(LongInt);
+      if c1 = nil then Try1;
       if (c1 <> nil) and Checked(J2K_MODEL, c1) then begin s := c1; mode := J2K_MODEL; end;
     end;
   end;
