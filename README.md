@@ -245,7 +245,8 @@ the file format in [doc/FORMAT.md](doc/FORMAT.md), what does not change in
 
 ## Building
 
-FreePascal 3.2 and a C compiler (gcc or clang):
+FreePascal 3.2.4 (the releases' compiler; `scripts/fpc.sh` installs it on
+Linux, and 3.2.2 also builds PJA) and a C compiler (gcc or clang):
 
 ```sh
 cd pas

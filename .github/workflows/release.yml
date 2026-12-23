@@ -43,14 +43,16 @@ jobs:
           ref: ${{ env.TAG }}
       - name: Install Free Pascal (Linux)
         if: runner.os == 'Linux' && matrix.platform != 'linux-x86'
-        run: sudo apt-get update && sudo apt-get install -y fpc clang
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang
+          dirname "$(scripts/fpc.sh "$(uname -m)" /tmp/fpc)" >> "$GITHUB_PATH"
       - name: Install the 32-bit Free Pascal (Linux x86)
         if: matrix.platform == 'linux-x86'
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install -y libc6:i386 gcc-multilib clang
-          scripts/fpc-i386.sh /tmp/fpc-i386
+          scripts/fpc.sh i386 /tmp/fpc-i386
       - name: Install Free Pascal (macOS)
         if: runner.os == 'macOS'
         run: brew install fpc
@@ -58,8 +60,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $url = 'https://sourceforge.net/projects/freepascal/files/Win32/3.2.2/fpc-3.2.2.win32.and.win64.exe/download'
+          $url = 'https://sourceforge.net/projects/freepascal/files/Win32/3.2.4/fpc-3.2.4.win32.and.win64.exe/download'
           curl.exe -L --fail --retry 3 -o "$env:TEMP\fpc-setup.exe" $url
+          if ((Get-FileHash "$env:TEMP\fpc-setup.exe").Hash -ne '9942a8e709704e0f0ab78818d13fe6d6191b49c2244fecab1666556dedf00332') { throw 'the FPC installer is not the one expected' }
           Start-Process -Wait -FilePath "$env:TEMP\fpc-setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-'
           $fpc = Get-ChildItem C:\FPC -Recurse -Filter fpc.exe | Select-Object -First 1
           if (-not $fpc) { throw 'fpc.exe not found after the installer' }
@@ -139,9 +142,9 @@ jobs:
         run: |
           dpkg --add-architecture armhf
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates curl file fpc gcc libc6-dev \
+          apt-get install -y --no-install-recommends git ca-certificates curl file make gcc libc6-dev \
             gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf libc6-dev-armhf-cross \
-            qemu-user libc6:armhf musl-dev:armhf
+            qemu-user musl-dev:armhf
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG }}

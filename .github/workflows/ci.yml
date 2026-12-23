@@ -32,8 +32,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install Free Pascal, clang, and 7-Zip for libpja's plugin
-        run: sudo apt-get update && sudo apt-get install -y fpc clang 7zip
+      - name: Install clang, and 7-Zip for libpja's plugin
+        run: sudo apt-get update && sudo apt-get install -y clang 7zip
+      - name: Install Free Pascal
+        run: dirname "$(scripts/fpc.sh x86_64 /tmp/fpc)" >> "$GITHUB_PATH"
       - name: Test
         env:
           CC: clang
@@ -54,7 +56,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Free Pascal
-        run: sudo apt-get update && sudo apt-get install -y fpc
+        run: dirname "$(scripts/fpc.sh x86_64 /tmp/fpc)" >> "$GITHUB_PATH"
       - name: pas/run_codec_tests.sh
         env:
           PJA_SHARD: ${{ matrix.shard }}
@@ -66,7 +68,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Free Pascal
-        run: sudo apt-get update && sudo apt-get install -y fpc
+        run: dirname "$(scripts/fpc.sh x86_64 /tmp/fpc)" >> "$GITHUB_PATH"
       - name: pas/run_tests.sh
         run: pas/run_tests.sh
 
@@ -74,8 +76,10 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-      - name: Install Free Pascal, clang and musl
-        run: sudo apt-get update && sudo apt-get install -y fpc clang musl-tools
+      - name: Install clang and musl
+        run: sudo apt-get update && sudo apt-get install -y clang musl-tools
+      - name: Install Free Pascal
+        run: dirname "$(scripts/fpc.sh aarch64 /tmp/fpc)" >> "$GITHUB_PATH"
       - name: Test
         env:
           CC: clang
@@ -99,9 +103,9 @@ jobs:
         run: |
           dpkg --add-architecture armhf
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates curl file fpc gcc libc6-dev \
+          apt-get install -y --no-install-recommends git ca-certificates curl file make gcc libc6-dev \
             gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf libc6-dev-armhf-cross \
-            qemu-user libc6:armhf musl-dev:armhf
+            qemu-user musl-dev:armhf
       - uses: actions/checkout@v4
       - name: The static build (armv7; musl, for Android too)
         run: |
@@ -118,7 +122,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libc6:i386 gcc-multilib clang
       - name: Install the 32-bit Free Pascal
-        run: scripts/fpc-i386.sh /tmp/fpc-i386
+        run: scripts/fpc.sh i386 /tmp/fpc-i386
       - name: Test
         env:
           FPC: /tmp/fpc-i386/fpc
@@ -149,8 +153,9 @@ jobs:
       - name: Install Free Pascal (win32 and win64)
         shell: pwsh
         run: |
-          $url = 'https://sourceforge.net/projects/freepascal/files/Win32/3.2.2/fpc-3.2.2.win32.and.win64.exe/download'
+          $url = 'https://sourceforge.net/projects/freepascal/files/Win32/3.2.4/fpc-3.2.4.win32.and.win64.exe/download'
           curl.exe -L --fail --retry 3 -o "$env:TEMP\fpc-setup.exe" $url
+          if ((Get-FileHash "$env:TEMP\fpc-setup.exe").Hash -ne '9942a8e709704e0f0ab78818d13fe6d6191b49c2244fecab1666556dedf00332') { throw 'the FPC installer is not the one expected' }
           Start-Process -Wait -FilePath "$env:TEMP\fpc-setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-'
           $fpc = Get-ChildItem C:\FPC -Recurse -Filter fpc.exe | Select-Object -First 1
           if (-not $fpc) { throw 'fpc.exe not found after the installer' }
@@ -184,8 +189,9 @@ jobs:
       - name: Install Free Pascal (win32 and win64)
         shell: pwsh
         run: |
-          $url = 'https://sourceforge.net/projects/freepascal/files/Win32/3.2.2/fpc-3.2.2.win32.and.win64.exe/download'
+          $url = 'https://sourceforge.net/projects/freepascal/files/Win32/3.2.4/fpc-3.2.4.win32.and.win64.exe/download'
           curl.exe -L --fail --retry 3 -o "$env:TEMP\fpc-setup.exe" $url
+          if ((Get-FileHash "$env:TEMP\fpc-setup.exe").Hash -ne '9942a8e709704e0f0ab78818d13fe6d6191b49c2244fecab1666556dedf00332') { throw 'the FPC installer is not the one expected' }
           Start-Process -Wait -FilePath "$env:TEMP\fpc-setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-'
           $fpc = Get-ChildItem C:\FPC -Recurse -Filter fpc.exe | Select-Object -First 1
           if (-not $fpc) { throw 'fpc.exe not found after the installer' }

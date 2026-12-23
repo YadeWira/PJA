@@ -20,7 +20,7 @@
 # swapped for musl's, and ld links it with pjadlshim.o.
 #
 # A cross build: CROSS, the GNU tools' prefix (arm-linux-gnueabihf-: gcc,
-# ld and as of that target), FPC a compiler for it (scripts/fpc-armhf.sh),
+# ld and as of that target), FPC a compiler for it (scripts/fpc.sh),
 # the target's musl in /usr/lib/<its musl triple> and /usr/include/<it>
 # (Debian: musl-dev:armhf), RUN what runs its programs (qemu-arm), and the
 # C objects built by that gcc (CC=arm-linux-gnueabihf-gcc pas/build_c.sh).
