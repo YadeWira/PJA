@@ -1,0 +1,123 @@
+# macOS (Apple silicon), by hand. Its support is theoretical: GitHub's macOS
+# machines are often not available, so neither CI nor a release waits for
+# them. This run builds and tests PJA on macOS as CI does on the other
+# platforms (.github/test.sh) and checks that the codec's streams are the
+# bytes Linux x86-64 writes.
+#
+# With a tag whose release is already published, it also adds the macOS
+# binaries to that release, only if everything passed, and writes its
+# SHA256SUMS again.
+name: macOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'a released tag, to add its macOS binaries (empty: only test the branch)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - name: Install Free Pascal
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang
+          dirname "$(scripts/fpc.sh "$(uname -m)" /tmp/fpc)" >> "$GITHUB_PATH"
+      - name: Test
+        env:
+          CC: clang
+        run: sh .github/test.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hash-linux-x64
+          path: hash.txt
+
+  macos-arm64:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - name: Install Free Pascal
+        run: brew install fpc
+      - name: Build and check
+        env:
+          PJA_OUT: build/rel
+        run: |
+          export PJA_COMMIT=$(git rev-parse --short=7 HEAD)
+          sh .github/test.sh
+      - name: Pack
+        if: inputs.tag != ''
+        run: |
+          V=${TAG#v}; P=macos-arm64
+          CLI=pja-$V-$P; PLG=pja-$V-zpaqstd-plugin-$P; LIBP=pja-$V-lib-$P
+          mkdir -p dist "$CLI" "$PLG" "$LIBP"
+          cp build/rel/pja README.md LICENSE NOTICE doc/CLI.md "$CLI/"
+          # zpaq-std loads codecs/pja.so on macOS too
+          cp build/rel/pja_plugin* "$PLG/pja.so"
+          cp LICENSE NOTICE "$PLG/"
+          cp build/rel/lib/pja.dylib pas/lib/pja.h doc/LIBRARY.md LICENSE NOTICE "$LIBP/"
+          for d in "$CLI" "$PLG" "$LIBP"; do
+            tar --uid 0 --gid 0 -czf "dist/$d.tar.gz" "$d"
+          done
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        if: inputs.tag != ''
+        with:
+          name: rel-macos-arm64
+          path: dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hash-macos-arm64
+          path: hash.txt
+
+  determinism:
+    needs: [linux-x64, macos-arm64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hash-*
+      - name: Compare the streams' hashes
+        run: |
+          for f in hash-*/*; do echo "$f: $(cat "$f" | tr '\n' ' ')"; done
+          n=$(for f in hash-*/*; do tr -d '\r' < "$f" | cksum; done | sort -u | wc -l)
+          if [ "$n" -ne 1 ]; then
+            echo "the codec's streams differ between macOS and Linux" >&2
+            exit 1
+          fi
+          echo "the same streams on macOS and Linux"
+
+  publish:
+    if: inputs.tag != ''
+    needs: determinism
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rel-macos-arm64
+          path: dist
+      - name: Add to the release
+        run: |
+          gh release view "$TAG" > /dev/null
+          gh release upload "$TAG" dist/* --clobber
+          mkdir all
+          gh release download "$TAG" --dir all --pattern 'pja-*'
+          (cd all && sha256sum pja-* > SHA256SUMS && cat SHA256SUMS)
+          gh release upload "$TAG" all/SHA256SUMS --clobber

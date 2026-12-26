@@ -60,10 +60,14 @@ Anything else goes through as bytes, and `pja a` says why
 
 Download the command for your platform from the [latest release][relLink]:
 Linux (x86-64, x86, arm64; glibc 2.34 or later: Debian 12, Ubuntu 22.04,
-RHEL 9 and newer), macOS (Apple silicon) or Windows (x64, and x86 from XP
-on). `linux-arm64-static` and `linux-armv7-static` are one static binary
-each for any arm64 or 32-bit ARM Linux, and for Android (Termux). Each build is tested by CI on its own platform, and a `.pja`
-made on one opens on any other ([installing][wInstall], [platforms][wPlat]).
+RHEL 9 and newer) or Windows (x64, and x86 from XP on).
+`linux-arm64-static` and `linux-armv7-static` are one static binary each
+for any arm64 or 32-bit ARM Linux, and for Android (Termux). Each of these
+builds is tested by CI on its own platform, and a `.pja` made on one opens
+on any other ([installing][wInstall], [platforms][wPlat]).
+
+macOS (Apple silicon) support is theoretical: versions are released without
+testing them there, and may come without a macOS build.
 
 ```sh
 pja a *.jpg --output-dir=packed   # compress many
