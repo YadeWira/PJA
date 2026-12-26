@@ -4,6 +4,7 @@
   The variants run on every processor (corrupt_par). The verdicts (error and
   position of each variant) are summed into one number, which has to be the
   same with pjav7's Huffman scans in C and without them (PJA_NOASM=1).
+  And ParseSkippingAt has to read each variant as ParseSkipping does.
 
     test_jpeg_corrupt <directory> [max bytes per file] }
 program test_jpeg_corrupt;
@@ -31,6 +32,31 @@ begin
 end;
 {$pop}
 
+{ ParseSkippingAt against ParseSkipping: the same for a file of one scan,
+  never more than it }
+procedure SkipsAgree(const m: TBytes);
+var a, b: TJpeg; ra, rb: Boolean; c: Integer; same: Boolean;
+begin
+  if Length(m) = 0 then Exit;
+  ra := ParseSkipping(m, a).Ok and (Length(a.scans) = 1);
+  rb := ParseSkippingAt(@m[0], Length(m), b).Ok;
+  same := ra = rb;
+  if same and ra then begin
+    same := (a.eoi = b.eoi) and (a.width = b.width) and (a.height = b.height) and (a.precision = b.precision) and
+            (a.lossless = b.lossless) and (a.dnl = b.dnl) and (a.progressive = b.progressive) and
+            (a.arithmetic = b.arithmetic) and (a.mcusx = b.mcusx) and (a.mcusy = b.mcusy) and
+            (Length(a.raw) = Length(b.raw)) and (Length(a.comp) = Length(b.comp)) and
+            CompareMem(@a.raw[0], @b.raw[0], Length(a.raw)) and CompareMem(@a.qt, @b.qt, SizeOf(a.qt)) and
+            CompareMem(@a.scans[0], @b.scans[0], SizeOf(TScan));
+    if same then
+      for c := 0 to High(a.comp) do
+        same := same and (a.comp[c].h = b.comp[c].h) and (a.comp[c].v = b.comp[c].v) and
+                (a.comp[c].tq = b.comp[c].tq) and (a.comp[c].bw = b.comp[c].bw) and (a.comp[c].bh = b.comp[c].bh) and
+                (a.comp[c].bhReal = b.comp[c].bhReal);
+  end;
+  if not same then raise Exception.Create('ParseSkippingAt is not ParseSkipping');
+end;
+
 { variant v of file k: a bit flipped, or the file truncated }
 function TryVariant(k: Integer; v: Int64; out what: string): Integer;
 var m: TBytes; flips: Int64; j: TJpeg; jl: TJls; r: TJpegResult;
@@ -46,6 +72,7 @@ begin
       JPEG path, which has to reject it just as safely }
     if IsJls(inputs[k]) and IsJls(m) then r := VerifyJls(m, jl) else r := VerifyRoundTrip(m, j);
     if r.Ok then Result := CV_TAKEN;
+    if not IsJls(inputs[k]) then SkipsAgree(m);
     InterLockedExchangeAdd(verdicts, VerdictHash(k, v, r));
   except
     on e: Exception do begin

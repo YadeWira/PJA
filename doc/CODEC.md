@@ -4374,3 +4374,11 @@ the same bytes. With this gone too: the shelf of table sets, and putting
 the touched counters back after each use (`RawReset`, the walk and the
 whole refill of the sections of 05/11/2026), since a stream starts with
 an empty index.
+
+The plugin also held a copy of each file from its first byte to its last,
+in detect() and in compress(). A one-scan JPEG read a band at a time does
+not need it: `ParseSkippingAt` finds the scan's bytes in zpaq-std's own
+buffer, gives `ParseSkipping` the file without them (the headers and what
+follows the EOI), and the bands are read from the buffer. test_jpeg_corrupt
+asks both readers the same of every variant. Whatever that road refuses is
+copied and read whole, as before.

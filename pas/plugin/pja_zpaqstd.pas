@@ -272,8 +272,6 @@ var stream, d: TBytes; r: TCodecResult; j: TJpeg; jl: TJls; symbols, known: Bool
 begin
   if (n > MAX_BLOCK) or (level <> LEVEL_FULL) then Exit(ZS_ERR_DATA);
   try
-    d := Bytes(src, n);
-    if IsJls(d) <> ls then Exit(ZS_ERR_DATA);
     { no verification here: zpaq-std decodes every block and compares }
     { version 5 only: the stream its ZPAQL reads; a JPEG pja's detection
       verified already is only taken apart. With the fragments after it,
@@ -282,12 +280,16 @@ begin
     known := not ls and BlockVerdict(src, n, v, size) and v.rt and (v.pja or v.pja7);
     { version 7: a band at a time, when the JPEG lets it (nearly every
       photo), not the whole photo's coefficients }
-    if known and v7 and CompressVerifiedBands(d, SizeInt(size), stream, threads) then
+    if known and v7 and CompressVerifiedBands(src, SizeInt(n), SizeInt(size), stream, threads) then
       r := Default(TCodecResult)
-    else if known and Decompose(d, j).Ok and (SizeUInt(j.eoi) <= size) then
-      r := CompressVerified(d, j, stream, threads, v7)
-    else
-      r := Compress(d, stream, False, threads, False, False, v7);
+    else begin
+      d := Bytes(src, n);
+      if IsJls(d) <> ls then Exit(ZS_ERR_DATA);
+      if known and Decompose(d, j).Ok and (SizeUInt(j.eoi) <= size) then
+        r := CompressVerified(d, j, stream, threads, v7)
+      else
+        r := Compress(d, stream, False, threads, False, False, v7);
+    end;
     if not r.Ok then Exit(ZS_ERR_DATA);
     { a 12-bit or a lossless JPEG: PJA takes it, the frozen ZPAQL would not }
     if not ls and (not StreamHeaders(stream, j).Ok or (j.precision <> 8) or j.lossless or j.dnl) then Exit(ZS_ERR_DATA);
@@ -688,9 +690,12 @@ begin
       if not FindVerdict(n, h, v) then begin
         v := Default(TVerdict);
         v.size := n; v.hash := h; v.used := True;
-        d := Bytes(src, n);
-        v.rt := (d[0] = $FF) and (d[1] = $D8) and not IsJls(d) and
-                (VerifyBands(d, j) or VerifyRoundTrip(d, j).Ok);
+        { nearly every photo is verified where it is, with no copy of it }
+        v.rt := VerifyBands(src, SizeInt(n), j);
+        if not v.rt then begin
+          d := Bytes(src, n);
+          v.rt := (n >= 2) and (d[0] = $FF) and (d[1] = $D8) and not IsJls(d) and VerifyRoundTrip(d, j).Ok;
+        end;
         if v.rt then begin
           { pja: 8-bit DCT with its height in the frame and its restarts
             where its DRI says: the ZPAQL decoder is frozen as v0.0.1 left
@@ -707,11 +712,13 @@ begin
             pja block they would split: those files are pja's }
           if not j.arithmetic and not j.lossless and not HasCorrectionLimits(j) and
              (Length(j.scans) <= ZPAQL_MAX_SCANS) then begin
+            if d = nil then d := Bytes(src, n);
             w := ZpaqlPjaxFileWords(d, j, after);
             v.pjax := ((after >= PJAX_MIN_AFTER) or (j.precision = 12) or j.dnl or HasIgnoredRestarts(j)) and
                       (w >= 0) and (Log2Words(w) <= ZPAQL_MAX_PH);
             { pjax7: the same files, version 7's decoder's memory }
             w := ZpaqlPjaxFileWords(d, j, after, True);
+            d := nil;
             v.pjax7 := ((after >= PJAX_MIN_AFTER) or (j.precision = 12) or j.dnl or HasIgnoredRestarts(j)) and
                        (w >= 0) and (Log2Words(w) <= ZPAQL_MAX_PH);
           end;

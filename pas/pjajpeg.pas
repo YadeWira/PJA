@@ -347,10 +347,13 @@ type
 { data's headers, its scans found by their markers and not decoded: j as
   Decompose would make it, without coefficients and padding bits }
 function ParseSkipping(const data: TBytes; out j: TJpeg): TJpegResult;
+{ The same for the n bytes at data, read where they are, no copy of them
+  made: for a file of one scan (jeUnsupported if it has more) }
+function ParseSkippingAt(data: PByte; n: SizeInt; out j: TJpeg): TJpegResult;
 procedure ScanReadBegin(var sr: TScanReader);
-{ jv: BandView of the next band. False: not read, or not the file's bytes
-  (then VerifyRoundTrip decides, from the whole) }
-function ScanReadBand(var sr: TScanReader; const data: TBytes; var j: TJpeg; var jv: TJpeg;
+{ jv: BandView of the next band; data: the file, len bytes. False: not read,
+  or not the file's bytes (then VerifyRoundTrip decides, from the whole) }
+function ScanReadBand(var sr: TScanReader; data: PByte; len: SizeInt; var j: TJpeg; var jv: TJpeg;
                       last: Boolean): Boolean;
 { Decompose + Recompose + compare with the original. The only thing that
   allows a JPEG to be stored as coefficients. }
@@ -2879,21 +2882,57 @@ begin
   Result := ParseWith(data, False, j, nil, nil, refFailed, nil, 0, True, True);
 end;
 
+function ParseSkippingAt(data: PByte; n: SizeInt; out j: TJpeg): TJpegResult;
+var p, last, e: SizeInt; m: Byte; d: TBytes;
+begin
+  j := Default(TJpeg);
+  Result := Fail(jeUnsupported, 0);
+  { the first scan's bytes, from last to e, found as ParseWith does; what it
+    refuses on the way is refused here (the caller has the whole file read) }
+  if (n < 4) or (data[0] <> $FF) or (data[1] <> $D8) then Exit;
+  p := 2;
+  repeat
+    if (p >= n) or (data[p] <> $FF) then Exit;
+    while (p < n) and (data[p] = $FF) do Inc(p);
+    if p >= n then Exit;
+    m := data[p]; Inc(p);
+    if IsRst(m) then Continue;
+    if (m <= $01) or (m = $D8) or (m = $D9) or (p + 2 > n) then Exit;
+    last := p + ((SizeInt(data[p]) shl 8) or data[p + 1]);
+    if (last < p + 2) or (last > n) then Exit;
+    p := last;
+  until m = $DA;
+  e := last;
+  while (e + 1 < n) and not ((data[e] = $FF) and (data[e + 1] <> 0) and not IsRst(data[e + 1])) do Inc(e);
+  if e + 1 >= n then e := n;
+  { the file without them, parsed: the same headers, the same tail }
+  d := nil;
+  SetLength(d, last + (n - e));
+  Move(data[0], d[0], last);
+  if n > e then Move(data[e], d[last], n - e);
+  Result := ParseSkipping(d, j);
+  if not Result.Ok then Exit;
+  if (Length(j.scans) <> 1) or (j.scans[0].dataStart <> last) or (j.scans[0].dataEnd <> last) then
+    Exit(Fail(jeUnsupported, 0));
+  j.scans[0].dataEnd := e;
+  Inc(j.eoi, e - last);
+end;
+
 procedure ScanReadBegin(var sr: TScanReader);
 begin
   sr := Default(TScanReader);
   SetLength(sr.wr.d, 1 shl 20);
 end;
 
-function ScanReadBand(var sr: TScanReader; const data: TBytes; var j: TJpeg; var jv: TJpeg;
+function ScanReadBand(var sr: TScanReader; data: PByte; len: SizeInt; var j: TJpeg; var jv: TJpeg;
                       last: Boolean): Boolean;
 var i: Integer; ps: ^TScan; unitsX, total, nslot, units, n: SizeInt;
     bws, hh, vv, preds: array[0..3] of SizeInt; coefs: array[0..3] of PSmallInt;
 begin
   Result := False;
-  if not Assigned(HuffDecodeScan) or (Length(j.scans) <> 1) or (Length(data) = 0) then Exit;
+  if not Assigned(HuffDecodeScan) or (Length(j.scans) <> 1) or (len <= 0) then Exit;
   ps := @j.scans[0];
-  if (ps^.dataStart < 0) or (ps^.dataEnd > Length(data)) or (ps^.dataStart > ps^.dataEnd) then Exit;
+  if (ps^.dataStart < 0) or (ps^.dataEnd > len) or (ps^.dataStart > ps^.dataEnd) then Exit;
   units := UnitCount(jv, ps^);
   if units > 0 then begin
     if not ScanSlots(jv, ps^, True, unitsX, total, nslot, bws, hh, vv, preds, coefs) then Exit;
@@ -2905,7 +2944,7 @@ begin
       end;
   end else if not last then Exit(True)
   else if not sr.started then Exit;
-  sr.hd.d := @data[0]; sr.hd.len := Length(data); sr.hd.first := ps^.dataStart;
+  sr.hd.d := data; sr.hd.len := len; sr.hd.first := ps^.dataStart;
   sr.hd.ri := ps^.ri; sr.hd.precision := j.precision; sr.hd.progressive := 0;
   sr.hd.ss := ps^.ss; sr.hd.se := ps^.se; sr.hd.ah := ps^.ah; sr.hd.al := ps^.al; sr.hd.maxEob := ps^.maxEob;
   sr.hd.stopAt := 0;
