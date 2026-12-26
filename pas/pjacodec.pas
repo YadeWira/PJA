@@ -454,8 +454,8 @@ end;
 
 const
   { raw bytes from which a header stream is worth a thread of its own: the
-    raw model costs about 350 instructions a bit, a thread and its fresh
-    tables (16 MB) a few milliseconds }
+    raw model costs about 350 instructions a bit, and starting a thread is
+    far less than coding that many }
   HELPER_RAW = 1 shl 16;
 
 type

@@ -4357,3 +4357,20 @@ One thread, 8 of the lossless JPEG CT slices: compressing 2.36 -> 3.40 s
 and their errors a sample). h3d's own measure of the blend's worth on
 these series was against JPEG-LS, 5 to 13% with the slice in front; here,
 without it, 2.4 to 5.7% off what PJA already took.
+
+## The raw model's tables, a page at a time (26/12/2026)
+
+The raw bytes' order-2 counters are 2^14 contexts of 256 counters, 16 MB,
+and every thread coding a header held all of them: compressing 28 photos
+with zpaq-std's `-sa` and 16 threads, they were 162 of the 343 MB the
+plugin had allocated at its peak. A photo's raw bytes meet a few hundred
+contexts. So the table is now an index of 16-bit page numbers (32 KB) and
+a pool: a context gets its page of 256 counters, made new, when it first
+comes. The pool is reserved for one page a raw byte, or all 2^14, and what
+is not given out is never touched, so it costs address space only.
+
+The counters start as before and are updated as before, so the streams are
+the same bytes. With this gone too: the shelf of table sets, and putting
+the touched counters back after each use (`RawReset`, the walk and the
+whole refill of the sections of 05/11/2026), since a stream starts with
+an empty index.

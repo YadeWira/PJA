@@ -135,8 +135,8 @@ var
   Running: LongInt = 0;
 
 { a call starts: the threads its file's bands get; Leave when it ends.
-  The models' tables (about 2 MB; the raw bytes' 16 MB ones have a shelf
-  of their own, pjamodel.RawTake) are threadvars, and zpaq-std's threads
+  The models' tables (about 2 MB; not the raw bytes', which each
+  stream makes and frees) are threadvars, and zpaq-std's threads
   come and go: nothing frees a foreign thread's when it ends. So a call
   takes them from pjamodel's shelf and puts them back (as pjaembed does),
   and so do the queries and detect() }
