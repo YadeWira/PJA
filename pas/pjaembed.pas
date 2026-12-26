@@ -49,7 +49,7 @@ function Threads1to64(threads: LongInt): LongInt;
 
 implementation
 
-uses pjacodec, pjapack, pjaformat, pjablake3, pjamodel, pjacpu, pjav7, pjaj2km, pjaj2kpx;
+uses pjacodec, pjapack, pjaformat, pjablake3, pjamodel, pjacpu, pjav7, pjaj2km, pjaj2kpx, pjareserve;
 
 const
   { pja_decompress's own cap on an original's size }
@@ -106,13 +106,10 @@ end;
   back by the next call on any thread, which then does not allocate them
   again. out and outSize are pointers, not out parameters, so that a null
   one is an error and not a crash. }
-function pja_compress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
-                      threads: LongInt): LongInt; cdecl;
+function DoCompress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
+                      threads: LongInt): LongInt;
 var pja: TBytes; r: TPackResult;
 begin
-  if (output = nil) or (outSize = nil) then Exit(PJA_E_ARG);
-  output^ := nil; outSize^ := 0;
-  if (input = nil) and (size > 0) then Exit(PJA_E_ARG);
   threads := Threads1to64(threads);
   try
     UnparkThreadModels;
@@ -128,13 +125,21 @@ begin
   end;
 end;
 
-function pja_decompress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
-                        maxSize: SizeUInt; threads: LongInt): LongInt; cdecl;
-var original: TBytes; expected: THash16; r: TPackResult; cap: QWord;
+function pja_compress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
+                      threads: LongInt): LongInt; cdecl;
 begin
   if (output = nil) or (outSize = nil) then Exit(PJA_E_ARG);
   output^ := nil; outSize^ := 0;
   if (input = nil) and (size > 0) then Exit(PJA_E_ARG);
+  InstallReserve;
+  if not RoomForCall then Exit(PJA_E_MEMORY);
+  Result := DoCompress(input, size, output, outSize, threads);
+end;
+
+function DoDecompress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
+                        maxSize: SizeUInt; threads: LongInt): LongInt;
+var original: TBytes; expected: THash16; r: TPackResult; cap: QWord;
+begin
   threads := Threads1to64(threads);
   cap := MAX_ORIGINAL;
   if (maxSize > 0) and (maxSize < cap) then cap := maxSize;
@@ -156,9 +161,20 @@ begin
   end;
 end;
 
+function pja_decompress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
+                        maxSize: SizeUInt; threads: LongInt): LongInt; cdecl;
+begin
+  if (output = nil) or (outSize = nil) then Exit(PJA_E_ARG);
+  output^ := nil; outSize^ := 0;
+  if (input = nil) and (size > 0) then Exit(PJA_E_ARG);
+  InstallReserve;
+  if not RoomForCall then Exit(PJA_E_MEMORY);
+  Result := DoDecompress(input, size, output, outSize, maxSize, threads);
+end;
+
 procedure pja_free(p: Pointer); cdecl;
 begin
-  FreeMem(p);
+  FreeOrLater(p);
 end;
 
 end.

@@ -155,6 +155,9 @@ t_plugin() {
   # and from threads that end, as zpaq-std's do: the memory stays flat
   python3 "$PAS/tests/check_plugin_threads.py" "$OUT/pja_plugin.so" "$PJA/tests/jpg/baseline_color.jpg" \
     "$PJA/tests/jls/color16_line_near3.jls" "$PJA/tests/j2k/gray_12bit.jp2"
+  # and with little memory left: an error, never the end of the process
+  python3 "$PAS/tests/check_low_memory.py" "$OUT/pja_plugin.so" "$PJA/tests/jpg/baseline_color.jpg" \
+    "$PJA/tests/jpg/two_images.jpg"
 }
 
 echo "== tests"

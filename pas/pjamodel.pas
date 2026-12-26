@@ -1573,8 +1573,14 @@ var m: PParkedModels;
 begin
   m := nil;
   if Length(PoolLuma.nz2) + Length(PoolChroma.nz2) > 0 then begin
-    New(m);
-    m^.luma := PoolLuma; m^.chroma := PoolChroma;
+    { no memory even for the record: the models are freed, not kept (this
+      runs where a call to a library ends, and nothing may leave it) }
+    try
+      New(m);
+    except
+      m := nil;
+    end;
+    if m <> nil then begin m^.luma := PoolLuma; m^.chroma := PoolChroma; end;
   end;
   ReleaseThreadModels;
   if m = nil then Exit;

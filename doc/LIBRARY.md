@@ -295,6 +295,13 @@ Tested on Windows 10 with 7-Zip 26.05 and 7-Zip-zstd 26.02, 64 and 32
 bits: the plugin listed, archives written, tested and extracted byte for
 byte, and an archive written on Linux extracted.
 
+On Linux and macOS a call that runs out of memory returns `PJA_E_MEMORY`
+instead of ending the program: the library keeps 0.5 MB of its own for
+FreePascal's exceptions, which need memory themselves (`pas/pjareserve.pas`),
+and with no room for one more thread it goes on with the ones it has. One
+gap is left, in how FreePascal starts a thread, if other threads take the
+last memory at that moment.
+
 On Windows the library takes its memory from the process heap
 (`pas/pjaheap.pas`), not FreePascal's own. FreePascal 3.2.2's heap, in a
 DLL, deletes its lock when the thread that loaded the DLL ends; 7-Zip's

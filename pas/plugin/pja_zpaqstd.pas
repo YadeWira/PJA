@@ -78,7 +78,7 @@ library pja_zpaqstd;
 
 uses
   {$ifdef unix}cthreads,{$endif}{$ifdef windows}pjaheap,{$endif}
-  SysUtils, pjajpeg, pjajls, pjacodec, pjamodel, pjazpaqlargs, pjav7, pjablake3, pjazsj2k, pjaj2k;
+  SysUtils, pjajpeg, pjajls, pjacodec, pjamodel, pjazpaqlargs, pjav7, pjablake3, pjazsj2k, pjaj2k, pjareserve;
 
 {$I lzzpaql.inc}
 {$I ozpaql.inc}
@@ -134,16 +134,25 @@ var
   ThreadsGiven: LongInt = 1;
   Running: LongInt = 0;
 
+{ every call starts with it: the models' tables. False: there is no memory
+  even for a call's exceptions (pjareserve), and it ends }
+function Unpark: Boolean;
+begin
+  Result := RoomForCall;
+  if Result then UnparkThreadModels;
+end;
+
 { a call starts: the threads its file's bands get; Leave when it ends.
   The models' tables (about 2 MB; not the raw bytes', which each
   stream makes and frees) are threadvars, and zpaq-std's threads
   come and go: nothing frees a foreign thread's when it ends. So a call
   takes them from pjamodel's shelf and puts them back (as pjaembed does),
   and so do the queries and detect() }
+{ 0: no memory, and no Leave }
 function Enter: Integer;
 var k: LongInt;
 begin
-  UnparkThreadModels;
+  if not Unpark then Exit(0);
   k := InterLockedIncrement(Running);
   if k < 1 then k := 1;
   Result := ThreadsGiven div k;
@@ -238,6 +247,26 @@ begin
   if n > 0 then Move(src^, Result[0], n);
 end;
 
+{ a query's answer, args of the stream. Apart: the bytes are a hidden
+  variable of the function that makes them, and the queries can have none
+  (pjareserve.RoomForCall) }
+type TArgsFn = function(const stream: TBytes): Int64;
+
+function Ask(args: TArgsFn; src: Pointer; n: SizeUInt): Int64;
+begin
+  Result := args(Bytes(src, n));
+end;
+
+function Pjax5Args(const stream: TBytes): Int64;
+begin
+  Result := ZpaqlPjaxArgs(stream);
+end;
+
+function Pjax7Args(const stream: TBytes): Int64;
+begin
+  Result := ZpaqlPjaxArgs(stream, True);
+end;
+
 { compress()'s block: the verdict of the file it holds, with or without
   zpaq-std's list of fragments after it (their sizes, 4 bytes each, then 4
   bytes and their count, little endian), which a file alone in its block
@@ -310,7 +339,7 @@ function CodecCompress(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt;
   level: LongInt): Int64; cdecl;
 var t: Integer;
 begin
-  t := Enter;
+  t := Enter; if t = 0 then Exit(ZS_ERR_MEMORY);
   try Result := CompressAs(False, src, n, dst, cap, level, t); finally Leave; end;
 end;
 
@@ -318,7 +347,7 @@ function Pja7Compress(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt;
   level: LongInt): Int64; cdecl;
 var t: Integer;
 begin
-  t := Enter;
+  t := Enter; if t = 0 then Exit(ZS_ERR_MEMORY);
   try Result := CompressAs(False, src, n, dst, cap, level, t, True); finally Leave; end;
 end;
 
@@ -326,7 +355,7 @@ function LsCompress(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt;
   level: LongInt): Int64; cdecl;
 var t: Integer;
 begin
-  t := Enter;
+  t := Enter; if t = 0 then Exit(ZS_ERR_MEMORY);
   try Result := CompressAs(True, src, n, dst, cap, level, t); finally Leave; end;
 end;
 
@@ -353,7 +382,7 @@ function XCompress(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt;
   level: LongInt): Int64; cdecl;
 var t: Integer;
 begin
-  t := Enter;
+  t := Enter; if t = 0 then Exit(ZS_ERR_MEMORY);
   try Result := XCompressIn(src, n, dst, cap, level, t); finally Leave; end;
 end;
 
@@ -383,7 +412,7 @@ function LsxCompress(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt;
   level: LongInt): Int64; cdecl;
 var t: Integer;
 begin
-  t := Enter;
+  t := Enter; if t = 0 then Exit(ZS_ERR_MEMORY);
   try Result := LsxCompressIn(src, n, dst, cap, level, t); finally Leave; end;
 end;
 
@@ -392,9 +421,9 @@ begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) then Exit;
-  UnparkThreadModels;
+  if not Unpark then Exit;
   try
-    Result := ZpaqlJlsxArgs(Bytes(src, n));
+    Result := Ask(@ZpaqlJlsxArgs, src, n);
   except
     Result := -1;
   end;
@@ -424,7 +453,7 @@ function LlCompress(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt;
   level: LongInt): Int64; cdecl;
 var t: Integer;
 begin
-  t := Enter;
+  t := Enter; if t = 0 then Exit(ZS_ERR_MEMORY);
   try Result := LlCompressIn(src, n, dst, cap, level, t); finally Leave; end;
 end;
 
@@ -433,9 +462,9 @@ begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) then Exit;
-  UnparkThreadModels;
+  if not Unpark then Exit;
   try
-    Result := ZpaqlLjpegArgs(Bytes(src, n));
+    Result := Ask(@ZpaqlLjpegArgs, src, n);
   except
     Result := -1;
   end;
@@ -465,7 +494,7 @@ function XDecompress(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt;
   param: LongInt): Int64; cdecl;
 var t: Integer;
 begin
-  t := Enter;
+  t := Enter; if t = 0 then Exit(ZS_ERR_MEMORY);
   try Result := XDecompressIn(src, n, dst, cap, param, t); finally Leave; end;
 end;
 
@@ -473,7 +502,7 @@ function X7Compress(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt;
   level: LongInt): Int64; cdecl;
 var t: Integer;
 begin
-  t := Enter;
+  t := Enter; if t = 0 then Exit(ZS_ERR_MEMORY);
   try Result := XCompressIn(src, n, dst, cap, level, t, True); finally Leave; end;
 end;
 
@@ -481,7 +510,7 @@ function X7Decompress(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt;
   param: LongInt): Int64; cdecl;
 var t: Integer;
 begin
-  t := Enter;
+  t := Enter; if t = 0 then Exit(ZS_ERR_MEMORY);
   try Result := XDecompressIn(src, n, dst, cap, param, t, True); finally Leave; end;
 end;
 
@@ -490,9 +519,9 @@ begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) then Exit;
-  UnparkThreadModels;
+  if not Unpark then Exit;
   try
-    Result := ZpaqlPjaxArgs(Bytes(src, n), True);
+    Result := Ask(@Pjax7Args, src, n);
   except
     Result := -1;
   end;
@@ -504,9 +533,9 @@ begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) then Exit;
-  UnparkThreadModels;
+  if not Unpark then Exit;
   try
-    Result := ZpaqlArgs7(Bytes(src, n));
+    Result := Ask(@ZpaqlArgs7, src, n);
   except
     Result := -1;
   end;
@@ -518,9 +547,9 @@ begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) then Exit;
-  UnparkThreadModels;
+  if not Unpark then Exit;
   try
-    Result := ZpaqlPjaxArgs(Bytes(src, n));
+    Result := Ask(@Pjax5Args, src, n);
   except
     Result := -1;
   end;
@@ -550,7 +579,7 @@ function CodecDecompress(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt;
   param: LongInt): Int64; cdecl;
 var t: Integer;
 begin
-  t := Enter;
+  t := Enter; if t = 0 then Exit(ZS_ERR_MEMORY);
   try Result := CodecDecompressIn(src, n, dst, cap, param, t); finally Leave; end;
 end;
 
@@ -568,9 +597,9 @@ begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) then Exit;
-  UnparkThreadModels;
+  if not Unpark then Exit;
   try
-    Result := ZpaqlArgs(Bytes(src, n));
+    Result := Ask(@ZpaqlArgs, src, n);
   except
     Result := -1;
   end;
@@ -582,9 +611,9 @@ begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) then Exit;
-  UnparkThreadModels;
+  if not Unpark then Exit;
   try
-    Result := ZpaqlJlsArgs(Bytes(src, n));
+    Result := Ask(@ZpaqlJlsArgs, src, n);
   except
     Result := -1;
   end;
@@ -592,11 +621,11 @@ begin
 end;
 
 { the JPEG 2000 codec (pjazsj2k): a version 8 stream, modes 0 and 1 }
-function PjkCompressFn(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt; level: LongInt): Int64; cdecl;
+function DoPjkCompress(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt; level: LongInt): Int64;
 var stream: TBytes; t: Integer;
 begin
   if (n > MAX_BLOCK) or (level <> LEVEL_FULL) then Exit(ZS_ERR_DATA);
-  t := Enter;
+  t := Enter; if t = 0 then Exit(ZS_ERR_MEMORY);
   try
     try
       if not PjkCompress(Bytes(src, n), stream, t) or (SizeUInt(Length(stream)) > cap) then Exit(ZS_ERR_DATA);
@@ -611,11 +640,17 @@ begin
   end;
 end;
 
-function PjkDecompressFn(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt; param: LongInt): Int64; cdecl;
+function PjkCompressFn(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt; level: LongInt): Int64; cdecl;
+begin
+  if not RoomForCall then Exit(ZS_ERR_MEMORY);
+  Result := DoPjkCompress(src, n, dst, cap, level);
+end;
+
+function DoPjkDecompress(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt; param: LongInt): Int64;
 var data: TBytes; t: Integer;
 begin
   if (n > MAX_BLOCK) or (cap > MAX_BLOCK) then Exit(ZS_ERR_DATA);
-  t := Enter;
+  t := Enter; if t = 0 then Exit(ZS_ERR_MEMORY);
   try
     try
       if not PjkDecompress(Bytes(src, n), SizeInt(cap), t, data) then Exit(ZS_ERR_DATA);
@@ -630,15 +665,21 @@ begin
   end;
 end;
 
+function PjkDecompressFn(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt; param: LongInt): Int64; cdecl;
+begin
+  if not RoomForCall then Exit(ZS_ERR_MEMORY);
+  Result := DoPjkDecompress(src, n, dst, cap, param);
+end;
+
 { $3 (H) in bits 0-7 and $4 (M) in bits 8-15 }
 function PjkQuery(what: LongInt; src: Pointer; n: SizeUInt): Int64; cdecl;
 begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) then Exit;
-  UnparkThreadModels;
+  if not Unpark then Exit;
   try
-    Result := PjkArgs(Bytes(src, n));
+    Result := Ask(@PjkArgs, src, n);
   except
     Result := -1;
   end;
@@ -779,15 +820,15 @@ end;
   stores it with the card's fallback_ma / fallback_m; else 0. By the bytes
   only, like the rest: a JPEG starts FF D8 FF and is not JPEG-LS, a JPEG-LS
   file is what pjajls.IsJls says, a JPEG 2000 file what J2kKind says }
-function zpaqstd_detect_v1(codecName: PChar; src: Pointer; n: SizeUInt): LongInt; cdecl;
+function DoDetect(codecName: PChar; src: Pointer; n: SizeUInt): LongInt;
 var d: TBytes; k: TFormatKind; mine: Boolean;
 begin
-  UnparkThreadModels;
+  if not Unpark then Exit(0);
   try Result := DetectTakes(codecName, src, n); finally ParkThreadModels; end;
   if Result <> 0 then Exit;
-  k := FormatOf(codecName);
-  if (k = fkNone) or (src = nil) or (n < 4) then Exit;
   try
+    k := FormatOf(codecName);
+    if (k = fkNone) or (src = nil) or (n < 4) then Exit;
     mine := False;
     case k of
       fkJpeg, fkJls:
@@ -801,6 +842,12 @@ begin
   except
     Result := 0;
   end;
+end;
+
+function zpaqstd_detect_v1(codecName: PChar; src: Pointer; n: SizeUInt): LongInt; cdecl;
+begin
+  if not RoomForCall then Exit(0);
+  Result := DoDetect(codecName, src, n);
 end;
 
 const
@@ -1385,6 +1432,7 @@ begin
 end;
 
 begin
+  InstallReserve;
   LiveThreads := @ThreadsNow;
   IsMultiThread := True;
   InitCriticalSection(VerdictLock);

@@ -56,6 +56,12 @@ ${CC:-cc} -O2 -Ipas/lib pas/lib/test_lib.c -o "$OUT/lib/test_lib$EXE" "$LIBF" $R
 "$OUT/lib/test_lib$EXE" tests/jpg/* tests/jls/* tests/j2k/* README.md > "$OUT/lib/test.txt" \
   || { cat "$OUT/lib/test.txt"; echo "FAIL: libpja's test"; exit 1; }
 tail -4 "$OUT/lib/test.txt"
+# with little memory left: an error, never the end of the host
+# (a 64-bit Python does not load the 32-bit library, which the test above did)
+if [ "$(uname -s)" = Linux ] && python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$LIBF" 2> /dev/null; then
+  PJA_TEST_THREADS=4 python3 pas/tests/check_low_memory.py "$LIBF" tests/jpg/baseline_color.jpg tests/jpg/two_images.jpg \
+    || { echo "FAIL: libpja with little memory"; exit 1; }
+fi
 # pjaembed, libpja's calls as a unit for FreePascal programs (ytool):
 # the same files taken, the same bytes out
 $FPC -O3 -dPJA_FAST -Fupas -Fipas -Fo"$OUT/c" -FU"$OUT/u" -o"$OUT/embed_test$EXE" pas/tests/embed_test.pas > "$OUT/fpc.log" 2>&1 \

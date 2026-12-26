@@ -20,7 +20,7 @@ library pja;
 
 uses
   {$ifdef unix}cthreads,{$endif}{$ifdef windows}pjaheap,{$endif}
-  Classes, SysUtils, pjacodec, pjapack, pjaformat, pjablake3, pjacpu, pjav7, pjaj2km, pjaj2kpx, pjamodel, pjaembed;
+  Classes, SysUtils, pjacodec, pjapack, pjaformat, pjablake3, pjacpu, pjav7, pjaj2km, pjaj2kpx, pjamodel, pjaembed, pjareserve;
 
 {$L pjafilter.o}
 {$L pja7z.o}
@@ -76,6 +76,7 @@ type
     args: PChar;
     argsSize: SizeUInt;
     wline: PWideChar;
+    room: function: LongInt; cdecl;
   end;
   { 7-Zip's calling convention for its exports and interfaces }
   HRESULT = LongInt;
@@ -111,6 +112,12 @@ begin
   FillChar((p + 4 + len)^, 4, 0);
 end;
 {$endif}
+
+{ pja7z.c asks it first in every call of 7-Zip's }
+function CallRoom: LongInt; cdecl;
+begin
+  Result := Ord(RoomForCall);
+end;
 
 { the process's command line, for -mmt (pja7z.c: 7-Zip gives its thread
   count to the chain's last coder only when extracting): Windows' line, as
@@ -177,8 +184,9 @@ procedure RunJob(var j: TJob; encode: Boolean; threads: Integer);
 var b: TBytes; r: TCodecResult;
 begin
   j.output := nil; j.outSize := 0; j.ok := 0; j.newer := 0;
-  SetGivenTables(PjaInBytes(j.given, j.givenSize));
   try
+    { inside: a job that raises here would never be done, and WaitJob waits }
+    SetGivenTables(PjaInBytes(j.given, j.givenSize));
     if encode then begin
       r := Compress(PjaInBytes(j.input, j.size), b, True, threads, False, True, True);
       { the filter's files are JPEGs (pjafilter.c finds them by FF D8 FF):
@@ -259,7 +267,9 @@ begin
       with the ones it gave; with none, the failure below }
     for k := 0 to threads - 1 do begin
       try
+        if not RoomForThread then raise EThread.Create('no memory for a thread');
         p.workers[k] := TPoolThread.Create(True);
+        ThreadBegun;
       except
         on EThread do begin
           if k = 0 then raise;
@@ -292,7 +302,18 @@ var p: TPool;
 begin
   p := TPool(pool);
   EnterCriticalSection(p.lock);
-  if p.count = Length(p.queue) then SetLength(p.queue, 2 * Length(p.queue));
+  if p.count = Length(p.queue) then
+    try
+      SetLength(p.queue, 2 * Length(p.queue));
+    except
+      { no memory for a longer queue: this one here and now }
+      LeaveCriticalSection(p.lock);
+      RunJob(job^, p.encode, job^.threads);
+      { this is the host's thread, and nothing frees its models when it ends }
+      ReleaseThreadModels;
+      InterLockedExchange(job^.done, 1);
+      Exit;
+    end;
   p.queue[p.count] := job;
   Inc(p.count);
   LeaveCriticalSection(p.lock);
@@ -326,6 +347,7 @@ end;
 function pja_filter_encode(read: TReadFn; readCtx: Pointer; write: TWriteFn; writeCtx: Pointer;
                            threads: LongInt): LongInt; cdecl;
 begin
+  if not RoomForCall then Exit(PJA_E_MEMORY);
   try
     Result := pjafilter_encode(read, readCtx, write, writeCtx, Threads1to64(threads));
   except
@@ -336,6 +358,7 @@ end;
 function pja_filter_decode(read: TReadFn; readCtx: Pointer; write: TWriteFn; writeCtx: Pointer;
                            threads: LongInt): LongInt; cdecl;
 begin
+  if not RoomForCall then Exit(PJA_E_MEMORY);
   try
     Result := pjafilter_decode(read, readCtx, write, writeCtx, Threads1to64(threads));
   except
@@ -346,6 +369,7 @@ end;
 function pja_filter2_encode(read: TReadFn; readCtx: Pointer; writeA: TWriteFn; aCtx: Pointer;
                             writeB: TWriteFn; bCtx: Pointer; threads: LongInt): LongInt; cdecl;
 begin
+  if not RoomForCall then Exit(PJA_E_MEMORY);
   try
     Result := pjafilter2_encode(read, readCtx, writeA, aCtx, writeB, bCtx, Threads1to64(threads));
   except
@@ -356,6 +380,7 @@ end;
 function pja_filter2_decode(readA: TReadFn; aCtx: Pointer; readB: TReadFn; bCtx: Pointer;
                             write: TWriteFn; writeCtx: Pointer; threads: LongInt): LongInt; cdecl;
 begin
+  if not RoomForCall then Exit(PJA_E_MEMORY);
   try
     Result := pjafilter2_decode(readA, aCtx, readB, bCtx, write, writeCtx, Threads1to64(threads));
   except
@@ -402,6 +427,7 @@ exports
   GetNumberOfMethods, GetMethodProperty, CreateDecoder, CreateEncoder, CreateObject, GetModuleProp;
 
 begin
+  InstallReserve;
   IsMultiThread := True;
   host.alloc := @HostAlloc;
   host.release := @HostRelease;
@@ -412,7 +438,8 @@ begin
   pjafilter_host(host);
   host7z.bstr := @MakeBstr;
   host7z.alloc := @HostAlloc;
-  host7z.release := @HostRelease;
+  host7z.release := @pja_free;
+  host7z.room := @CallRoom;
   host7z.cpus := CpuCount;
   host7z.threads := host7z.cpus;
   if host7z.threads > 8 then host7z.threads := 8;

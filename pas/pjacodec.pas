@@ -2461,7 +2461,13 @@ begin
     t1 := len shr 20;
     if t1 > threads - 1 then t1 := threads - 1;
     if t1 < 1 then t1 := 1;
-    job := TMode1Job.Create(True);
+    try
+      job := TMode1Job.Create(True);
+    except
+      job := nil;
+    end;
+  end;
+  if job <> nil then begin
     job.data := data; job.off := off; job.len := len; job.threads := t1;
     job.max1 := High(LongInt);
     job.FreeOnTerminate := False;

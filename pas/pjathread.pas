@@ -28,6 +28,10 @@ type
   protected
     procedure DoTerminate; override;
   public
+    { EThread when there is no memory for a thread (pjareserve): here, before
+      there is an object, since FreePascal 3.2.2's TThread.Destroy breaks
+      every later thread if TThread.Create did not run }
+    class function NewInstance: TObject; override;
     constructor Create(CreateSuspended: Boolean);
     destructor Destroy; override;
     { WaitFor without its 100 ms naps; only for a thread that was started }
@@ -36,12 +40,21 @@ type
 
 implementation
 
+uses pjareserve;
+
+class function TJoinThread.NewInstance: TObject;
+begin
+  if not RoomForThread then raise EThread.Create('no memory for a thread');
+  Result := inherited NewInstance;
+end;
+
 constructor TJoinThread.Create(CreateSuspended: Boolean);
 begin
   { before the thread exists: started at once, it may end before the
     inherited constructor returns }
   doneEvent := RTLEventCreate;
   inherited Create(CreateSuspended);
+  ThreadBegun;
 end;
 
 destructor TJoinThread.Destroy;
@@ -59,8 +72,12 @@ end;
 
 procedure TJoinThread.Join;
 begin
-  { the event stays set once set: a thread already done does not wait }
-  if GetCurrentThreadID = MainThreadID then RTLEventWaitFor(doneEvent);
+  { waiting clears the event: set again, so that a second Join (a cleanup
+    after an exception between the first and the Free) does not wait }
+  if GetCurrentThreadID = MainThreadID then begin
+    RTLEventWaitFor(doneEvent);
+    RTLEventSetEvent(doneEvent);
+  end;
   WaitFor;
 end;
 
