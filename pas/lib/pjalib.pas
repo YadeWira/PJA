@@ -250,7 +250,7 @@ begin
 end;
 
 function OpenPool(threads, encode: LongInt): Pointer; cdecl;
-var p: TPool; k: Integer;
+var p: TPool; k: Integer; room: Pointer;
 begin
   Result := nil;
   p := nil;
@@ -267,8 +267,16 @@ begin
       with the ones it gave; with none, the failure below }
     for k := 0 to threads - 1 do begin
       try
-        if not RoomForThread then raise EThread.Create('no memory for a thread');
-        p.workers[k] := TPoolThread.Create(True);
+        if not HoldRoom(room) then raise EThread.Create('no memory for a thread');
+        OurThread(True);
+        try
+          p.workers[k] := TPoolThread.Create(True);
+        except
+          OurThread(False);
+          if room <> nil then ThreadStarting(room);
+          raise;
+        end;
+        OurThread(False);
         ThreadBegun;
       except
         on EThread do begin
@@ -278,7 +286,9 @@ begin
         end;
       end;
       p.workers[k].pool := p;
+      ThreadStarting(room);
       p.workers[k].Start;
+      ThreadStarted;
     end;
     Result := p;
   except
@@ -427,7 +437,7 @@ exports
   GetNumberOfMethods, GetMethodProperty, CreateDecoder, CreateEncoder, CreateObject, GetModuleProp;
 
 begin
-  InstallReserve;
+  InstallReserve({$ifdef windows}True{$endif});
   IsMultiThread := True;
   host.alloc := @HostAlloc;
   host.release := @HostRelease;

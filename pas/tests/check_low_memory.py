@@ -16,7 +16,7 @@ small parts, which take many small blocks. A limit where the process
 ends fails the test if it does so three times in a row: FreePascal's own
 start of a thread has a gap that cannot be closed from here, which one run
 in thousands may hit. Linux."""
-import ctypes as C, os, resource, signal, sys, threading
+import ctypes as C, os, resource, signal, sys, tempfile, threading
 
 COMP = C.CFUNCTYPE(C.c_longlong, C.c_void_p, C.c_size_t, C.c_void_p, C.c_size_t, C.c_int)
 BOUND = C.CFUNCTYPE(C.c_size_t, C.c_size_t, C.c_int)
@@ -161,11 +161,11 @@ def child(threads, what, data, room, want, limit=None, kb=0, out=None, apart=Fal
 
 
 def made(what, data, room):
-    r, w = os.pipe()
-    code = child(1, what, data, room, None, out=w)
-    os.close(w)
-    with os.fdopen(r, 'rb') as i:
-        got = i.read()
+    # a file: a pipe may hold as little as 4 KB, when the user has many open
+    with tempfile.TemporaryFile() as t:
+        code = child(1, what, data, room, None, out=os.dup(t.fileno()))
+        t.seek(0)
+        got = t.read()
     if code:
         sys.exit('FAIL: %s without a limit: %d' % (what, code))
     return got
@@ -201,8 +201,6 @@ jobs = []
 for f in sys.argv[2:]:
     with open(f, 'rb') as i:
         d = i.read()
-    if len(d) > 60000:          # a pipe holds it
-        sys.exit('check_low_memory.py: %s: files up to 60,000 bytes' % f)
     for what, data, want, room in ops(d):
         for threads in 1, 4:
             for limit in AS, DATA:

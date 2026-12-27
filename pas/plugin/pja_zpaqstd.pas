@@ -1432,7 +1432,7 @@ begin
 end;
 
 begin
-  InstallReserve;
+  InstallReserve({$ifdef windows}True{$endif});
   LiveThreads := @ThreadsNow;
   IsMultiThread := True;
   InitCriticalSection(VerdictLock);

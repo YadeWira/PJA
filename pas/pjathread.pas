@@ -25,6 +25,8 @@ type
   TJoinThread = class(TThread)
   private
     doneEvent: PRTLEvent;
+    waits: Boolean;          { created suspended }
+    room: Pointer;           { for the thread to start (pjareserve: Windows) }
   protected
     procedure DoTerminate; override;
   public
@@ -33,7 +35,11 @@ type
       every later thread if TThread.Create did not run }
     class function NewInstance: TObject; override;
     constructor Create(CreateSuspended: Boolean);
+    procedure AfterConstruction; override;
     destructor Destroy; override;
+    { TThread's, with memory for the thread to start; it hides that one, so
+      only through a TJoinThread or a class of it }
+    procedure Start;
     { WaitFor without its 100 ms naps; only for a thread that was started }
     procedure Join;
   end;
@@ -43,9 +49,16 @@ implementation
 uses pjareserve;
 
 class function TJoinThread.NewInstance: TObject;
+var held: Pointer;
 begin
-  if not RoomForThread then raise EThread.Create('no memory for a thread');
-  Result := inherited NewInstance;
+  if not HoldRoom(held) then raise EThread.Create('no memory for a thread');
+  try
+    Result := inherited NewInstance;
+  except
+    if held <> nil then ThreadStarting(held);
+    raise;
+  end;
+  TJoinThread(Result).room := held;
 end;
 
 constructor TJoinThread.Create(CreateSuspended: Boolean);
@@ -53,12 +66,36 @@ begin
   { before the thread exists: started at once, it may end before the
     inherited constructor returns }
   doneEvent := RTLEventCreate;
-  inherited Create(CreateSuspended);
+  OurThread(True);
+  try
+    inherited Create(CreateSuspended);
+  finally
+    OurThread(False);
+  end;
   ThreadBegun;
+  waits := CreateSuspended;
+end;
+
+{ TThread starts it here when it was not to be created suspended }
+procedure TJoinThread.AfterConstruction;
+begin
+  if waits then begin inherited AfterConstruction; Exit; end;
+  ThreadStarting(room);
+  inherited AfterConstruction;
+  ThreadStarted;
+end;
+
+procedure TJoinThread.Start;
+begin
+  ThreadStarting(room);
+  inherited Start;
+  ThreadStarted;
 end;
 
 destructor TJoinThread.Destroy;
 begin
+  { one never started, or not created }
+  if room <> nil then ThreadStarting(room);
   inherited Destroy;
   if doneEvent <> nil then RTLEventDestroy(doneEvent);
   doneEvent := nil;

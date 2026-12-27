@@ -1929,6 +1929,10 @@ was tried and measured on Windows x86 (a test that takes the address space
 and leaves 2 to 24 MB): the exception needs memory of its own, fails again
 and ends the host, where nil gives PJA_E_MEMORY at every level, as
 FreePascal's own heap (0.6.1) does.
+(27/12/2026: wrong. The runtime does not look at that nil: an array that
+could not grow was written past its end, in the host's heap, and at some
+limits the host ended there. PTA found it; since 0.9.25 `pjareserve.pas`
+is over this heap on Windows too, and raises with a reserve.)
 
 The 32-bit x86 builds now pass `-march=i686` to the C compiler: MSYS2's
 mingw32 gcc assumes SSE2 by default, and pjav7c.c took its SSE2 path when

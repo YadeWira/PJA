@@ -62,6 +62,23 @@ if [ "$(uname -s)" = Linux ] && python3 -c 'import ctypes, sys; ctypes.CDLL(sys.
   PJA_TEST_THREADS=4 python3 pas/tests/check_low_memory.py "$LIBF" tests/jpg/baseline_color.jpg tests/jpg/two_images.jpg \
     || { echo "FAIL: libpja with little memory"; exit 1; }
 fi
+# the same on Windows, whose heap and threads are other ones: libpja (0.9.24's
+# fails here) and the plugin (its own damage took a larger photo to show)
+case "$LIBF" in *.dll)
+  L="$OUT/lowmem"; rm -rf "$L"; mkdir -p "$L"
+  ${CC:-cc} -O1 -static pas/tests/low_memory_win.c -o "$L/low_memory.exe" -lpsapi \
+    || { echo "FAIL: low_memory_win.c did not build"; exit 1; }
+  cp "$LIBF" "$L/lib.dll"
+  cp "$(ls "$OUT"/pja_plugin* | head -1)" "$L/plugin.dll"
+  LM=
+  for t in 1 4; do for d in "lib 24000 150" "plugin 36000 300"; do
+    # shellcheck disable=SC2086
+    set -- $d
+    cp tests/jpg/two_images.jpg "$L/$1$t.jpg"
+    (cd "$L" && ./low_memory.exe "$1.dll" "$1$t.jpg" $t 0 $2 $3) & LM="$LM $!"
+  done; done
+  for p in $LM; do wait "$p" || { echo "FAIL: with little memory"; exit 1; }; done ;;
+esac
 # pjaembed, libpja's calls as a unit for FreePascal programs (ytool):
 # the same files taken, the same bytes out
 $FPC -O3 -dPJA_FAST -Fupas -Fipas -Fo"$OUT/c" -FU"$OUT/u" -o"$OUT/embed_test$EXE" pas/tests/embed_test.pas > "$OUT/fpc.log" 2>&1 \
