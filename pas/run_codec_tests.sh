@@ -242,5 +242,7 @@ part j2k-mode2 t_j2k_mode2; part v7 t_v7; part corpus t_corpus
 part j2k-ht t_j2k_ht; part fast-build t_fast_build
 parts_end
 # alone: it has a time limit
-part j2k-limits t_j2k_limits; part j2k-nomem t_j2k_nomem
+part j2k-limits t_j2k_limits
+parts_end
+part j2k-nomem t_j2k_nomem
 parts_end

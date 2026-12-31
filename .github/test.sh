@@ -203,4 +203,8 @@ mkdir -p "$OUT/uj"
 $FPC -O3 -Fupas -Fipas -Fo"$OUT/c" -FU"$OUT/uj" -o"$OUT/test_j2kcs$EXE" pas/tests/test_j2kcs.pas > "$OUT/fpc.log" 2>&1 \
   || { cat "$OUT/fpc.log"; exit 1; }
 "$OUT/test_j2kcs$EXE" -q -min 16 -fuzz 20 -mode1 -mode2 -m2fuzz 100 -mode4 -m3fuzz 100 tests/j2k > "$OUT/j2kcs.txt" || { cat "$OUT/j2kcs.txt"; echo "FAIL: test_j2kcs"; exit 1; }
+# no memory while the slices' threads run: an error, none left running
+$FPC -O3 -Fupas -Fipas -Fo"$OUT/c" -FU"$OUT/uj" -o"$OUT/test_slices_nomem$EXE" pas/tests/test_slices_nomem.pas > "$OUT/fpc.log" 2>&1 \
+  || { cat "$OUT/fpc.log"; exit 1; }
+PJA_J2K_SLICE=1000 "$OUT/test_slices_nomem$EXE" 20 tests/j2k/rgb_tiles53.j2k || { echo "FAIL: test_slices_nomem"; exit 1; }
 grep -E '^(files|fuzz|blobs|mode 1|mode 2|mode 3|mode 4|choice|ht)' "$OUT/j2kcs.txt"
