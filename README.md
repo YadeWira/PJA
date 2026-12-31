@@ -39,6 +39,8 @@ comes back byte for byte, and nothing is written unless it verified.
 | [PDA](https://github.com/YadeWira/PDA) | documents (PDF, Office, OpenDocument, EPUB, CHM, ...) | (new) |
 | [PZA](https://github.com/YadeWira/PZA) | deflate streams: zip, gzip, zlib | packZIP |
 | [PEA](https://github.com/YadeWira/PEA) | executables (PE, ELF, Mach-O), UPX-packed or not | (new) |
+| [PTA](https://github.com/YadeWira/PTA) | GPU block-compressed textures (BC1 to BC5, BC7) | (new) |
+| [PM4A](https://github.com/YadeWira/PM4A) | M4A/MP4 audio (ALAC; AAC planned) | (new) |
 
 | Cousin | What it does | Why a cousin |
 |---|---|---|
