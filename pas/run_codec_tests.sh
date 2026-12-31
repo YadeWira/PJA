@@ -23,7 +23,7 @@ build_cplain() { "$PAS/build_c.sh" "$OUT/cplain" -DPJA_V7_PLAIN; }
 part build-c build_c; part build-c-plain build_cplain
 parts_end
 build_tests() {
-  for prog in test_jpeg test_jpeg_corrupt test_tolerances test_jls test_arith test_codec test_codec_corrupt test_threads test_versions test_j2k test_j2kcs test_slices_nomem; do
+  for prog in test_jpeg test_jpeg_corrupt test_tolerances test_jls test_arith test_codec test_codec_corrupt test_threads test_versions test_j2k test_j2kcs test_slices_nomem test_raw_end; do
     $FPC -O2 -g -gl -Fu"$PAS" -Fi"$PAS" -Fo"$OUT/c" -FU"$OUT" -FE"$OUT" "$PAS/tests/$prog.pas" > "$OUT/fpc_tests.log" 2>&1 \
       || { cat "$OUT/fpc_tests.log"; exit 1; }
   done
@@ -68,6 +68,8 @@ t_jls_arith() {
 
   echo "== layer 2: arithmetic coder"
   "$OUT/test_arith" | brief 1
+  # the raw bytes: a good stream never reads past its input, a damaged length stops there
+  "$OUT/test_raw_end" | brief 1
 }
 t_model() {
   echo "== layers 3 and 4: model and stream"

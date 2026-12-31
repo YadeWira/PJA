@@ -207,4 +207,8 @@ $FPC -O3 -Fupas -Fipas -Fo"$OUT/c" -FU"$OUT/uj" -o"$OUT/test_j2kcs$EXE" pas/test
 $FPC -O3 -Fupas -Fipas -Fo"$OUT/c" -FU"$OUT/uj" -o"$OUT/test_slices_nomem$EXE" pas/tests/test_slices_nomem.pas > "$OUT/fpc.log" 2>&1 \
   || { cat "$OUT/fpc.log"; exit 1; }
 PJA_J2K_SLICE=1000 "$OUT/test_slices_nomem$EXE" 20 tests/j2k/rgb_tiles53.j2k || { echo "FAIL: test_slices_nomem"; exit 1; }
+# a damaged length of raw bytes: stops where the input ends, the C and the Pascal loop alike
+$FPC -O3 -Fupas -Fipas -Fo"$OUT/c" -FU"$OUT/uj" -o"$OUT/test_raw_end$EXE" pas/tests/test_raw_end.pas > "$OUT/fpc.log" 2>&1 \
+  || { cat "$OUT/fpc.log"; exit 1; }
+"$OUT/test_raw_end$EXE" || { echo "FAIL: test_raw_end"; exit 1; }
 grep -E '^(files|fuzz|blobs|mode 1|mode 2|mode 3|mode 4|choice|ht)' "$OUT/j2kcs.txt"
