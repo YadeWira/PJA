@@ -848,7 +848,8 @@ begin
   try
     committer := TCommitter.Create(False);
   except
-    on EThread do committer := nil;
+    { EThread, or EOutOfMemory: without it, each file is written in its turn }
+    committer := nil;
   end;
   asyncCommit := committer <> nil;
 end;
@@ -1394,13 +1395,16 @@ begin
     try
       pool[n] := TWorker.Create(False);
     except
-      on EThread do Break;
+      { EThread, or EOutOfMemory: never out of here with workers running }
+      Break;
     end;
     Inc(n);
   end;
-  SetLength(pool, n);
-  Work;
-  for i := 0 to High(pool) do begin pool[i].Join; pool[i].Free; end;
+  try
+    Work;
+  finally
+    for i := 0 to n - 1 do begin pool[i].Join; pool[i].Free; end;
+  end;
   StopCommitter;
   DoneCriticalSection(printLock);
   DoneCriticalSection(claimLock);

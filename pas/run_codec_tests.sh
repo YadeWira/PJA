@@ -23,7 +23,7 @@ build_cplain() { "$PAS/build_c.sh" "$OUT/cplain" -DPJA_V7_PLAIN; }
 part build-c build_c; part build-c-plain build_cplain
 parts_end
 build_tests() {
-  for prog in test_jpeg test_jpeg_corrupt test_tolerances test_jls test_arith test_codec test_codec_corrupt test_threads test_versions test_j2k test_j2kcs; do
+  for prog in test_jpeg test_jpeg_corrupt test_tolerances test_jls test_arith test_codec test_codec_corrupt test_threads test_versions test_j2k test_j2kcs test_slices_nomem; do
     $FPC -O2 -g -gl -Fu"$PAS" -Fi"$PAS" -Fo"$OUT/c" -FU"$OUT" -FE"$OUT" "$PAS/tests/$prog.pas" > "$OUT/fpc_tests.log" 2>&1 \
       || { cat "$OUT/fpc_tests.log"; exit 1; }
   done
@@ -129,6 +129,10 @@ t_j2k() {
   [ -n "$m1" ] && [ "$m1" = "$m4" ] || { echo "FAIL: mode 1 in slices differs on 1 and 4 threads ($m1, $m4)"; exit 1; }
   echo "mode 1 in slices of 1500 bytes: the same streams on 1 and 4 threads ($m1)"
   PJA_J2K_SLICE=1500 "$OUT/test_codec_corrupt" "$PJA/tests/j2k" 128 | brief 1
+}
+t_j2k_nomem() {
+  echo "-- JPEG 2000 in slices on threads with no memory at some point: an error, no thread left running, nothing wrong given back"
+  PJA_J2K_SLICE=1000 "$OUT/test_slices_nomem" 40 "$PJA/tests/j2k/rgb_tiles53.j2k" | brief 2
 }
 t_j2k_mode2() {
   echo "-- JPEG 2000 stage D: mode 2 (the pixels), the same stream on 1 and 4 threads, in slices too, and damaged streams"
@@ -238,5 +242,5 @@ part j2k-mode2 t_j2k_mode2; part v7 t_v7; part corpus t_corpus
 part j2k-ht t_j2k_ht; part fast-build t_fast_build
 parts_end
 # alone: it has a time limit
-part j2k-limits t_j2k_limits
+part j2k-limits t_j2k_limits; part j2k-nomem t_j2k_nomem
 parts_end
